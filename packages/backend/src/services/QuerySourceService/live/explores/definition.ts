@@ -2,6 +2,7 @@ import {
     ExploreCompiler,
     ExploreType,
     FieldType,
+    FilterOperator,
     flattenFilterGroup,
     getApiSourceQueryIssues,
     getItemId,
@@ -17,7 +18,6 @@ import {
     type Explore,
     type FieldId,
     type FilterGroup,
-    type FilterOperator,
     type FilterRule,
     type LiveSourceErrorData,
     type Metric,
@@ -40,9 +40,15 @@ type ApiSourceFieldDefinition = {
     sql?: string;
     /** Guidance only the AI agent reads; an admin's hint replaces it. */
     aiHint?: string;
-    /** Display labels by internal value, for fields that show an option's label. */
+    /** Display labels by stored value, for fields that show an option's label. */
     valueLabels?: Record<string, string>;
     groups?: string[];
+    /**
+     * Whether a source starts with the field in use; absent means it does.
+     * An admin's choice wins over it, and turning it off later never takes
+     * the field from a source that already has it.
+     */
+    onByDefault?: boolean;
 };
 
 export type LiveDimensionDefinition = ApiSourceFieldDefinition & {
@@ -62,9 +68,28 @@ export type LiveMetricDefinition = ApiSourceFieldDefinition & {
     aggregation?: ApiSourceMetricAggregation;
 };
 
-/** One explore of an integration's semantic layer, written by hand or found by a scan. */
+/** One explore of an integration's semantic layer, written by hand or added by `extend`. */
 export type LiveExploreDefinition = {
+    /**
+     * The model name, and the explore's one identity: the explore is
+     * `<source prefix>_<name>`, and charts, edits and a Refresh all go by
+     * it. For an explore only the vendor has, derive it from the vendor's
+     * stable id with `toLiveModelName`, never from a label people can
+     * rename.
+     */
     name: string;
+    /**
+     * The vendor's stable id of what the explore reads, e.g. Salesforce
+     * `Invoice__c`, when a request needs it. The built explore carries it
+     * for `compile` and for the source's access rules.
+     */
+    apiName?: string;
+    /**
+     * Whether a source starts with the explore on; absent means it does.
+     * An admin's choice wins over it, and turning it off later never takes
+     * the explore from a source that already has it.
+     */
+    onByDefault?: boolean;
     label: string;
     /** What the explore holds, written for people browsing it. */
     description: string;
@@ -215,6 +240,9 @@ export const buildLiveExplore = ({
             integration,
             baseVersion,
             definitionHash,
+            ...(definition.apiName !== undefined
+                ? { apiName: definition.apiName }
+                : {}),
             // Kept for readers of explores built before capabilities
             filterGroups: {
                 or: capabilities.filters.or,
@@ -292,12 +320,17 @@ export type CompiledLiveQuery = {
     periodColumns?: Record<string, LivePeriodFormat>;
 };
 
-/** Rows a query reads: all it may, when its rows are sorted here. */
+/**
+ * Rows a query reads: all it may when its rows are sorted here, else its
+ * limit up to the cap. A limit past the cap returns the first rows, flagged
+ * as cut off; a local sort needs every row, so it is refused instead (see
+ * `assertLiveResultComplete`).
+ */
 export const getLiveRequestLimit = (
     limit: number,
     localSorts: SortField[],
     maxRows: number,
-) => (localSorts.length > 0 ? maxRows : limit);
+) => (localSorts.length > 0 ? maxRows : Math.min(limit, maxRows));
 
 export type LivePeriodFormat = 'iso_week' | 'year_month' | 'year';
 
@@ -312,6 +345,10 @@ export const getLiveExplore = (explore: Explore): ApiSourceExplore => {
     return apiSource;
 };
 
+/** The vendor's id of what a live explore reads, or null when its integration gave none. */
+export const getLiveExploreApiName = (explore: Explore): string | null =>
+    getLiveExplore(explore).apiName ?? null;
+
 /**
  * The name of the definition a live explore was built from, such as
  * `pull_requests`, for integrations with more than one explore.
@@ -322,12 +359,18 @@ export const getLiveDefinitionName = (explore: Explore): string => {
     return sqlTable.replace(/^["`]|["`]$/g, '');
 };
 
-/** The filters that apply: enabled, with something to compare against. */
+// Operators that take no value: their rules apply with an empty value list
+const VALUELESS_OPERATORS = [FilterOperator.NULL, FilterOperator.NOT_NULL];
+
+/** The filters that apply: enabled, with something to compare against or a null check. */
 export const getActiveFilterRules = (
     group: FilterGroup | undefined,
 ): FilterRule[] =>
     (group ? flattenFilterGroup(group) : []).filter(
-        (rule) => !rule.disabled && (rule.values ?? []).length > 0,
+        (rule) =>
+            !rule.disabled &&
+            (VALUELESS_OPERATORS.includes(rule.operator) ||
+                (rule.values ?? []).length > 0),
     );
 
 /** A field the API can't report at the grain the query asked for. */

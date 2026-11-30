@@ -32,7 +32,6 @@ const jsonResponse = (status: number, body: unknown) => ({
     contentType: 'application/json',
     headers: {},
     bodyText: JSON.stringify(body),
-    truncated: false,
 });
 
 const sitesResponse = (...sites: [string, string][]) =>
@@ -114,6 +113,8 @@ const buildService = ({
         getProjectOrganizationUuid: vi.fn().mockResolvedValue('org-1'),
         purgeLiveSourceCache: vi.fn().mockResolvedValue(undefined),
         getDecryptedSecret: vi.fn(async () => storedSecret),
+        // Never refreshed: the access rules come from the declared explores
+        getLiveSourceFieldState: vi.fn(async () => ({ scan: null })),
         updateSecretLocked: vi.fn(
             async (
                 _uuid: string,
@@ -150,6 +151,9 @@ const buildService = ({
     };
     const fetchToken = vi.fn().mockResolvedValue(tokenResponse);
     const service = new ExternalConnectionService({
+        featureFlagModel: {
+            get: vi.fn().mockResolvedValue({ id: 'flag', enabled: true }),
+        },
         userAttributesModel: {
             getAttributeValuesForOrgMember: vi.fn().mockResolvedValue({}),
             find: vi.fn().mockResolvedValue([]),

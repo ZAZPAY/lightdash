@@ -2,11 +2,13 @@ import {
     type NotificationAiCreditAllowance,
     type NotificationAiReview,
     type NotificationContentReview,
+    type NotificationInApp,
 } from '@lightdash/common';
 import { Knex } from 'knex';
 
 export enum DbNotificationResourceType {
     DashboardComments = 'dashboard_comments',
+    InApp = 'in_app',
     AiReviewItem = 'ai_review_item',
     ContentReviewRequest = 'content_review_request',
     AiCreditAllowance = 'ai_credit_allowance',
@@ -19,6 +21,12 @@ export type DbNotificationDashboardTileCommentMetadata = {
     dashboard_name: string;
     dashboard_tile_uuid: string;
     dashboard_tile_name: string;
+};
+
+export type DbInAppNotificationMetadata = NotificationInApp['metadata'] & {
+    organizationUuid: string;
+    message: string;
+    path: string | null;
 };
 
 type DbNotifications = {
@@ -34,6 +42,7 @@ type DbNotifications = {
         | DbNotificationDashboardTileCommentMetadata
         | NotificationAiReview['metadata']
         | NotificationContentReview['metadata']
+        | DbInAppNotificationMetadata
         | NotificationAiCreditAllowance['metadata']
         | null;
 };
@@ -42,6 +51,7 @@ type DbNotificationsInsertComment = Pick<
     DbNotifications,
     'user_uuid' | 'resource_uuid' | 'resource_type' | 'message' | 'url'
 > & {
+    notification_id?: string;
     metadata: string; // JSON string
 };
 

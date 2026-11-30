@@ -97,7 +97,6 @@ const fetchResponse: ExternalFetchResponse = {
     contentType: 'application/json',
     headers: {},
     body: { temp: 21 },
-    truncated: false,
 };
 
 // A minimal RegisteredAccount with admin abilities
@@ -178,6 +177,10 @@ function buildService(opts: {
             }),
     };
     const service = new ExternalConnectionService({
+        featureFlagModel: {
+            get: vi.fn().mockResolvedValue({ id: 'flag', enabled: true }),
+            getDisabledLiveIntegrations: vi.fn().mockResolvedValue(new Set()),
+        },
         userAttributesModel: {
             getAttributeValuesForOrgMember: vi.fn().mockResolvedValue({}),
             find: vi.fn().mockResolvedValue([]),

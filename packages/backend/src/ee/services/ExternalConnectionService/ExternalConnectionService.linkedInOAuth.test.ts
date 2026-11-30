@@ -31,7 +31,6 @@ const jsonResponse = (status: number, body: unknown) => ({
     contentType: 'application/json',
     headers: {},
     bodyText: JSON.stringify(body),
-    truncated: false,
 });
 
 const existingConnection = {
@@ -68,9 +67,11 @@ const buildService = ({
             access_token: 'li_token',
             expires_in: 5_184_000,
         }),
-        truncated: false,
     });
     const service = new ExternalConnectionService({
+        featureFlagModel: {
+            get: vi.fn().mockResolvedValue({ id: 'flag', enabled: true }),
+        },
         userAttributesModel: {
             getAttributeValuesForOrgMember: vi.fn().mockResolvedValue({}),
             find: vi.fn().mockResolvedValue([]),

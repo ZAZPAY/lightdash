@@ -170,6 +170,9 @@ function buildService(opts: {
     const analytics = { track: vi.fn(), trackAccount: vi.fn() };
 
     const service = new ExternalConnectionService({
+        featureFlagModel: {
+            get: vi.fn().mockResolvedValue({ id: 'flag', enabled: true }),
+        },
         userAttributesModel: {
             getAttributeValuesForOrgMember: vi.fn().mockResolvedValue({}),
             find: vi.fn().mockResolvedValue([]),
@@ -210,7 +213,6 @@ beforeEach(() => {
         contentType: 'application/json',
         headers: {},
         bodyText: '{"ok":true}',
-        truncated: false,
     });
 });
 
@@ -630,7 +632,6 @@ describe('ExternalConnectionService.proxyFetch', () => {
             contentType: 'application/json',
             headers: {},
             body: { ok: true },
-            truncated: false,
         });
     });
 
@@ -911,7 +912,6 @@ describe('ExternalConnectionService.proxyFetch', () => {
             headers: {},
             bodyText:
                 '{"authenticated":true,"token":"test-oauth-access-token"}',
-            truncated: false,
         });
         const { service } = buildService({
             connection: OAUTH_CONNECTION,
@@ -943,7 +943,6 @@ describe('ExternalConnectionService.proxyFetch', () => {
                 contentType: 'application/json',
                 headers: {},
                 bodyText: '{}',
-                truncated: false,
             };
         });
         const { service, oauthClientCredentialsTokenProvider } = buildService({
@@ -981,7 +980,6 @@ describe('ExternalConnectionService.proxyFetch', () => {
             contentType: 'application/json',
             headers: {},
             bodyText: '{}',
-            truncated: false,
         });
         const { service } = buildService({
             connection: OAUTH_CONNECTION,
@@ -1083,7 +1081,6 @@ describe('ExternalConnectionService.proxyFetch', () => {
             contentType: 'application/json',
             headers: { 'retry-after': '5' },
             bodyText: '{"error":"anthropic-version header is required"}',
-            truncated: false,
         });
         const { service, analytics } = buildService({
             connection: baseConnection(),
@@ -1144,7 +1141,6 @@ describe('ExternalConnectionService.proxyFetch', () => {
             contentType: 'text/plain',
             headers: {},
             bodyText: 'plain text',
-            truncated: false,
         });
         const { service } = buildService({
             connection: baseConnection({
@@ -1164,7 +1160,6 @@ describe('ExternalConnectionService.proxyFetch', () => {
             contentType: 'application/json',
             headers: {},
             bodyText: 'not json{',
-            truncated: false,
         });
         const { service } = buildService({ connection: baseConnection() });
         const res = await service.proxyFetch(user, 'proj-1', 'app-1', {
@@ -1180,7 +1175,6 @@ describe('ExternalConnectionService.proxyFetch', () => {
             contentType: 'application/geo+json; charset=utf-8',
             headers: {},
             bodyText: '{"type":"FeatureCollection","features":[]}',
-            truncated: false,
         });
         const { service } = buildService({
             connection: baseConnection({

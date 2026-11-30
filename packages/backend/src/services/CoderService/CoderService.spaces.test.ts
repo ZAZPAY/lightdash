@@ -2,6 +2,7 @@ import { Ability, type RawRuleOf } from '@casl/ability';
 import {
     Account,
     AgentActorSurface,
+    AgentCapability,
     AnyType,
     ContentAsCodeType,
     ForbiddenError,
@@ -905,9 +906,8 @@ describe.each(['upsertCodeSpace', 'upsertSpaceAsCode'] as const)(
                 'get',
             ).mockResolvedValue({
                 allowedGroupUuids: null,
-                mode: 'managed',
                 version: 1,
-                allowedCapabilities: null,
+                allowedCapabilities: Object.values(AgentCapability),
             });
             const user = makeSessionUser([
                 { subject: 'ContentAsCode', action: 'create' },
@@ -950,9 +950,9 @@ describe.each(['upsertCodeSpace', 'upsertSpaceAsCode'] as const)(
             expect(spacePermissionService.can).toHaveBeenCalledTimes(2);
         });
         test.each([
-            'managed',
+            'restricted',
             'agent',
-            'legacy',
+            'unrestricted',
             'off',
             'pat',
             'session',
@@ -967,9 +967,11 @@ describe.each(['upsertCodeSpace', 'upsertSpaceAsCode'] as const)(
                     'get',
                 ).mockResolvedValue({
                     allowedGroupUuids: null,
-                    mode: mode === 'legacy' ? 'legacy' : 'managed',
                     version: 1,
-                    allowedCapabilities: null,
+                    allowedCapabilities:
+                        mode === 'unrestricted'
+                            ? null
+                            : Object.values(AgentCapability),
                 });
                 const user = makeSessionUser();
                 let account: Account = fromSession(user);
@@ -1018,7 +1020,7 @@ describe.each(['upsertCodeSpace', 'upsertSpaceAsCode'] as const)(
                                     publicSpaceCreate,
                                 ),
                         );
-                        if (mode === 'managed' || mode === 'agent') {
+                        if (mode === 'restricted' || mode === 'agent') {
                             await expect(result).rejects.toMatchObject({
                                 refusal: { reason: 'agent_capability_denied' },
                             });
@@ -1038,9 +1040,9 @@ describe.each(['upsertCodeSpace', 'upsertSpaceAsCode'] as const)(
             },
         );
         test.each([
-            'managed',
+            'restricted',
             'agent',
-            'legacy',
+            'unrestricted',
             'off',
             'pat',
             'session',
@@ -1055,9 +1057,11 @@ describe.each(['upsertCodeSpace', 'upsertSpaceAsCode'] as const)(
                     'get',
                 ).mockResolvedValue({
                     allowedGroupUuids: null,
-                    mode: mode === 'legacy' ? 'legacy' : 'managed',
                     version: 1,
-                    allowedCapabilities: null,
+                    allowedCapabilities:
+                        mode === 'unrestricted'
+                            ? null
+                            : Object.values(AgentCapability),
                 });
                 const user = makeSessionUser();
                 let account: Account = fromSession(user);
@@ -1104,7 +1108,7 @@ describe.each(['upsertCodeSpace', 'upsertSpaceAsCode'] as const)(
                 ).resolves.toEqual({ action: SpaceAsCodeAction.UPDATE });
                 const [metadataWrite] =
                     spaceModel.applySpaceAsCode.mock.calls[0];
-                if (mode === 'managed' || mode === 'agent') {
+                if (mode === 'restricted' || mode === 'agent') {
                     expect(metadataWrite).not.toHaveProperty('access');
                     expect(persistedAccess?.users).toEqual([]);
                 } else {
@@ -1121,7 +1125,7 @@ describe.each(['upsertCodeSpace', 'upsertSpaceAsCode'] as const)(
                         groups: [],
                     },
                 });
-                if (mode === 'managed' || mode === 'agent') {
+                if (mode === 'restricted' || mode === 'agent') {
                     await expect(upsert(changed)).rejects.toMatchObject({
                         refusal: { reason: 'agent_capability_denied' },
                     });

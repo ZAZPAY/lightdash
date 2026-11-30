@@ -19,7 +19,7 @@ import {
     POSTHOG_EVENTS_EXPLORE,
     POSTHOG_MAX_SCANNED_PROPERTIES,
     withPostHogPropertyFields,
-} from './explores';
+} from './model';
 
 const EXPLORE = 'posthog_events';
 const warehouseSqlBuilder = warehouseSqlBuilderFromType(
@@ -34,7 +34,7 @@ const buildExplore = (definition = POSTHOG_EVENTS_EXPLORE) =>
         connectionUuid: 'connection-uuid',
         integration: ApiConnectorType.POSTHOG,
         baseVersion: 1,
-        capabilities: postHogIntegration.capabilities,
+        capabilities: postHogIntegration.query.capabilities,
         warehouseSqlBuilder,
     });
 
@@ -154,6 +154,42 @@ describe('compilePostHogQuery', () => {
                                 disabled: true,
                             },
                         ],
+                    },
+                },
+            }),
+        );
+        expect(hogql).toContain("'2026-10-05'");
+    });
+
+    test.each(['week', 'month', 'timestamp'])(
+        'uses a filter on %s instead of the default',
+        (name) => {
+            const { query: hogql } = compile(
+                query({
+                    filters: {
+                        dimensions: {
+                            id: 'root',
+                            and: [
+                                rule(name, FilterOperator.EQUALS, [
+                                    '2026-10-12',
+                                ]),
+                            ],
+                        },
+                    },
+                }),
+            );
+            expect(hogql).toContain('2026-10-12');
+            expect(hogql).not.toContain("'2026-10-05'");
+        },
+    );
+
+    test('keeps the default when the week is only checked for null', () => {
+        const { query: hogql } = compile(
+            query({
+                filters: {
+                    dimensions: {
+                        id: 'root',
+                        and: [rule('week', FilterOperator.NOT_NULL)],
                     },
                 },
             }),

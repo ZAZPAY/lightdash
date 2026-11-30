@@ -1,16 +1,15 @@
 import {
-    getDefaultAiAgent,
+    ApiConnectorType,
     DbtProjectType,
     WarehouseTypes,
     type SemanticLayerStatus,
 } from '@lightdash/common';
 import { screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { type FC } from 'react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../testing/testUtils';
-import { LiveSourceActionsContext } from '../externalConnections/liveSources/liveSourceActions';
+import { AddLiveSourceContext } from '../externalConnections/liveSources/liveSourceActions';
 import { ExternalSourceActionsContext } from '../externalSources/hooks/externalSourceActions';
 import { BuildFirstModel, EmptyProject } from './EmptyProject';
 import { type StudioPermissions } from './permissions';
@@ -60,9 +59,16 @@ type Setup = {
     warehouse: boolean;
     dbtType: DbtProjectType;
     tables: boolean;
+    liveIntegrations: ApiConnectorType[];
 };
 
-const mockApi = ({ status, warehouse, dbtType, tables }: Setup) =>
+const mockApi = ({
+    status,
+    warehouse,
+    dbtType,
+    tables,
+    liveIntegrations,
+}: Setup) =>
     api.mockImplementation(({ url }: { url: string }) => {
         if (url === '/projects/project') {
             return Promise.resolve({
@@ -89,6 +95,9 @@ const mockApi = ({ status, warehouse, dbtType, tables }: Setup) =>
                 rudder: { writeKey: '', dataPlaneUrl: '' },
             });
         }
+        if (url === '/ee/org/live-integrations') {
+            return Promise.resolve(liveIntegrations);
+        }
         if (url === '/aiAgents/settings') {
             return Promise.resolve({ isCopilotEnabled: true });
         }
@@ -98,8 +107,9 @@ const mockApi = ({ status, warehouse, dbtType, tables }: Setup) =>
 const Harness: FC<{
     permissions: StudioPermissions;
     isLoadingAgents: boolean;
+    chatRefusal: string | null;
     onAsk: ((prompt: string) => void) | null;
-}> = ({ permissions, isLoadingAgents, onAsk }) => {
+}> = ({ permissions, isLoadingAgents, chatRefusal, onAsk }) => {
     const view = useSemanticStudio({
         project: {
             id: 'project',
@@ -110,24 +120,31 @@ const Harness: FC<{
         },
         permissions,
         canOpenSettings: permissions.live,
+        isLiveAvailable: permissions.live,
         route: { ref: null },
         onNavigate: () => {},
     });
     return onAsk ? (
         <BuildFirstModel view={view} onAsk={onAsk} firstRequest={null} />
     ) : (
-        <EmptyProject view={view} isLoadingAgents={isLoadingAgents} />
+        <EmptyProject
+            view={view}
+            isLoadingAgents={isLoadingAgents}
+            chatRefusal={chatRefusal}
+        />
     );
 };
 
 const renderEmpty = ({
     permissions = ADMIN,
     isLoadingAgents = false,
+    chatRefusal = null,
     onAsk = null,
     ...setup
 }: Partial<Setup> & {
     permissions?: StudioPermissions;
     isLoadingAgents?: boolean;
+    chatRefusal?: string | null;
     onAsk?: ((prompt: string) => void) | null;
 }) => {
     mockApi({
@@ -135,20 +152,13 @@ const renderEmpty = ({
         warehouse: true,
         dbtType: DbtProjectType.NONE,
         tables: true,
+        liveIntegrations: [ApiConnectorType.POSTHOG, ApiConnectorType.HUBSPOT],
         ...setup,
     });
     renderWithProviders(
         <MemoryRouter>
-            <LiveSourceActionsContext.Provider
-                value={
-                    permissions.live
-                        ? {
-                              add: vi.fn(),
-                              getReconnect: () => null,
-                              remove: vi.fn(),
-                          }
-                        : null
-                }
+            <AddLiveSourceContext.Provider
+                value={permissions.live ? vi.fn() : null}
             >
                 <ExternalSourceActionsContext.Provider
                     value={
@@ -166,10 +176,11 @@ const renderEmpty = ({
                     <Harness
                         permissions={permissions}
                         isLoadingAgents={isLoadingAgents}
+                        chatRefusal={chatRefusal}
                         onAsk={onAsk}
                     />
                 </ExternalSourceActionsContext.Provider>
-            </LiveSourceActionsContext.Provider>
+            </AddLiveSourceContext.Provider>
         </MemoryRouter>,
     );
 };
@@ -210,31 +221,21 @@ describe('EmptyProject', () => {
         expect(await screen.findByLabelText('Loading')).toBeInTheDocument();
     });
 
-    it('creates the default agent from Get started, with no form to fill in', async () => {
-        const user = userEvent.setup();
-        renderEmpty({});
-
-        await user.click(
-            await screen.findByRole('button', { name: 'Get started' }),
-        );
-
-        const created = api.mock.calls
-            .map(([call]) => call)
-            .find(({ method }) => method === 'POST');
-        expect(created).toMatchObject({
-            url: '/projects/project/aiAgents',
-            body: JSON.stringify(getDefaultAiAgent('project')),
-        });
+    it('says why the chat is missing when the built-in agent was refused', async () => {
+        renderEmpty({ chatRefusal: 'Copilot is not enabled' });
+        expect(
+            await screen.findByText('Copilot is not enabled'),
+        ).toBeInTheDocument();
     });
 
-    it('offers an agent, the warehouse and the CLI to someone who can edit without one', async () => {
+    it('offers the warehouse and the CLI, and no agent to create, to someone who can edit', async () => {
         renderEmpty({});
-        expect(
-            await screen.findByRole('button', { name: 'Get started' }),
-        ).toBeInTheDocument();
         expect(
             await screen.findByText('db.schema_a · 2 tables'),
         ).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Get started' }),
+        ).not.toBeInTheDocument();
         expect(screen.getByText('table_a')).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: /Model table_a/ }),
@@ -329,6 +330,33 @@ describe('EmptyProject', () => {
             screen.getByRole('button', { name: /Upload a file/ }),
         ).toBeInTheDocument();
         expect(screen.queryByText('Virtual view')).not.toBeInTheDocument();
+    });
+
+    it('names only the turned-on integrations on the live source option', async () => {
+        renderEmpty({ warehouse: false });
+        expect(
+            await screen.findByRole('button', {
+                name: /Connect a live source/,
+            }),
+        ).toHaveTextContent('PostHog and HubSpot');
+    });
+
+    it('offers no live source when every integration is turned off', async () => {
+        renderEmpty({ warehouse: false, liveIntegrations: [] });
+        expect(
+            await screen.findByRole('button', { name: /Upload a file/ }),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: /Connect a live source/ }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('drops the live data source button when every integration is turned off', async () => {
+        renderEmpty({ liveIntegrations: [] });
+        expect(
+            await screen.findByText('db.schema_a · 2 tables'),
+        ).toBeInTheDocument();
+        expect(startFromButtons()).toEqual(['External source', 'Virtual view']);
     });
 
     it('waits for a connected dbt project to refresh', async () => {

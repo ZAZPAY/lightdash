@@ -16,8 +16,8 @@ import { stringify } from 'csv-stringify/sync';
 import { type QueryReviewer } from '../decisions/queryReview';
 import { NO_RESULTS_RETRY_PROMPT } from '../prompts/noResultsRetry';
 import type {
+    ComposerChartRunRef,
     ComposerChartSummary,
-    ComposerChartTileRef,
     GetComposerChartFn,
     GetSavedChartFn,
     GetSqlChartFn,
@@ -32,7 +32,10 @@ import type {
     ValidateContentFn,
 } from '../types/aiAgentDependencies';
 import { convertQueryResultsToCsv } from '../utils/convertQueryResultsToCsv';
-import { getContextTruncationNote } from '../utils/queryResultSummary';
+import {
+    getContextTruncationNote,
+    getLiveResultNoticesNote,
+} from '../utils/queryResultSummary';
 import { serializeData } from '../utils/serializeData';
 import {
     findSqlScopeViolations,
@@ -274,7 +277,7 @@ export const getRunContentQuery = ({
         // Every return goes through persistIfResumed so a resumed call stores its result.
         const { approveSql, persistIfResumed } = await approvalGate.forToolCall(
             toolCallId,
-            { sql },
+            { nodes: [{ nodeId: null, sql }] },
         );
 
         try {
@@ -297,6 +300,7 @@ export const getRunContentQuery = ({
             try {
                 await approveSql({
                     sql,
+                    nodes: [{ nodeId: null, sql }],
                     heading: RUN_CONTENT_SQL_APPROVAL_HEADING,
                     steps: null,
                 });
@@ -446,7 +450,7 @@ export const getRunContentQuery = ({
 
     // Stored pipelines were approved when saved, so a run asks for nothing.
     const runComposerChart = async (
-        args: ComposerChartTileRef,
+        args: ComposerChartRunRef,
     ): Promise<RunContentQueryResult> => {
         try {
             await updateProgress('Running composer chart...');
@@ -504,7 +508,7 @@ export const getRunContentQuery = ({
             source.type === 'sql' && approvalGate !== null
                 ? approvalGate.needsNativeApproval({
                       toolCallId,
-                      sql: source.sql,
+                      nodes: [{ nodeId: null, sql: source.sql }],
                   })
                 : false,
         execute: async ({ source }, { toolCallId }) => {
@@ -512,12 +516,15 @@ export const getRunContentQuery = ({
                 return runSqlSource(source, toolCallId);
             }
             if (
-                source.type === 'dashboardChart' &&
+                (source.type === 'chart' || source.type === 'dashboardChart') &&
                 source.chartType === 'composer_chart'
             ) {
                 return runComposerChart({
                     chartSlug: source.chartSlug,
-                    dashboardSlug: source.dashboardSlug,
+                    dashboardSlug:
+                        source.type === 'dashboardChart'
+                            ? source.dashboardSlug
+                            : null,
                 });
             }
             if (
@@ -758,7 +765,9 @@ export const getRunContentQuery = ({
                           )
                         : NO_RESULTS_RETRY_PROMPT;
                     return {
-                        result,
+                        result: `${result}${getLiveResultNoticesNote(
+                            queryResults.liveResultNotices,
+                        )}`,
                         metadata: {
                             status: 'success' as const,
                             queryCacheHit:
@@ -780,7 +789,9 @@ export const getRunContentQuery = ({
                     result: `${truncationNote}${serializeData(
                         convertQueryResultsToCsv(queryResults, maxContextRows),
                         'csv',
-                    )}${review}`,
+                    )}${review}${getLiveResultNoticesNote(
+                        queryResults.liveResultNotices,
+                    )}`,
                     metadata: {
                         status: 'success' as const,
                         queryCacheHit:

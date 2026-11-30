@@ -1082,6 +1082,15 @@ export class SchedulerWorker extends SchedulerTask {
 
     protected getFullTaskList(): TypedTaskList {
         return {
+            [SCHEDULER_TASKS.NOTIFY_SHEETS_PAUSE_IN_APP]: async (payload) => {
+                await this.schedulerService.deliverSheetsFailureNotice({
+                    ...payload,
+                    channel: 'inApp',
+                });
+            },
+            [SCHEDULER_TASKS.NOTIFY_SHEETS_FAILURE]: async (payload) => {
+                await this.schedulerService.deliverSheetsFailureNotice(payload);
+            },
             [SCHEDULER_TASKS.GENERATE_DAILY_JOBS]: async () => {
                 const currentDateStartOfDay = moment()
                     .utc()
@@ -1567,19 +1576,39 @@ export class SchedulerWorker extends SchedulerTask {
                         isFinalAttempt,
                     );
 
+                    const warning = deliveryError?.missingBigQueryTableMessage;
+                    if (isFinalAttempt && payload.cronScheduledAt && warning) {
+                        await this.schedulerService
+                            .deliverSheetsFailureNotice({
+                                schedulerUuid: payload.schedulerUuid,
+                                channel: 'inApp',
+                                event: {
+                                    type: 'warning',
+                                    eventKey: `sheets-warning:${payload.schedulerUuid}:${payload.cronScheduledAt}`,
+                                    reason: warning,
+                                },
+                            })
+                            .catch((err) =>
+                                Logger.error(
+                                    `Failed to notify about Sheets upload: ${getErrorMessage(err)}`,
+                                ),
+                            );
+                    }
+                    if (action.disableReason !== null && deliveryError) {
+                        await this.disableGsheetsScheduler(
+                            payload.schedulerUuid,
+                            deliveryError.createdByUserUuid,
+                            action.disableReason,
+                            payload,
+                        );
+                        return; // Swallow so graphile does not retry
+                    }
+
                     if (action.notify && deliveryError) {
                         await this.notifyGsheetsDeliveryFailure(
                             deliveryError,
                             helpers.job.id,
                         );
-                    }
-
-                    if (action.disable && deliveryError) {
-                        await this.disableGsheetsScheduler(
-                            payload.schedulerUuid,
-                            deliveryError.createdByUserUuid,
-                        );
-                        return; // Swallow so graphile does not retry
                     }
 
                     // Re-throw the original error (not the envelope) so graphile

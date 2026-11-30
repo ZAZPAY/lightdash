@@ -11,12 +11,11 @@ import {
 } from './AgentPermissionService';
 
 const policy: ResolvedAgentPolicy = {
-    mode: 'managed',
+    mode: 'restricted',
     capabilities: new Set(),
     allowedCapabilities: null,
     allowedGroupUuids: null,
     version: 1,
-    editableCustomRoleUuid: null,
 };
 const operation: AgentPolicyEvaluation = {
     requiredCapabilities: [AgentCapability.RawSql],
@@ -89,14 +88,13 @@ test('an empty list refuses a turn before mapping with the organization remedy',
     });
 });
 
-test('the organization list takes precedence over a custom role grant and its remedy', () => {
+test('the organization list takes precedence over the resolved capabilities', () => {
     expect(
         evaluate(
             {
                 ...policy,
                 allowedCapabilities: [AgentCapability.Query],
                 capabilities: new Set([AgentCapability.RawSql]),
-                editableCustomRoleUuid: 'custom',
             },
             operation,
         ),
@@ -108,24 +106,11 @@ test('the organization list takes precedence over a custom role grant and its re
     });
 });
 
-test('a missing role grant within the list retains the custom role remedy', () => {
-    expect(
-        evaluate(
-            {
-                ...policy,
-                allowedCapabilities: [AgentCapability.RawSql],
-                editableCustomRoleUuid: 'custom',
-            },
-            operation,
-        )?.settingsUrl,
-    ).toBe('/generalSettings/customRoles/custom');
-});
-
-test('legacy restriction evaluates only admission, even for unmapped human-only operations', () => {
+test('unrestricted restriction evaluates only admission, even for unmapped human-only operations', () => {
     const checks = agentPermissionChecks(
         {
             ...policy,
-            mode: 'legacy',
+            mode: 'unrestricted',
             allowedGroupUuids: ['group'],
         },
         {
@@ -145,11 +130,15 @@ test('legacy restriction evaluates only admission, even for unmapped human-only 
 });
 
 test.each([true, false])(
-    'legacy membership %s determines admission without capabilities',
+    'unrestricted membership %s determines admission without capabilities',
     (groupMember) => {
         expect(
             evaluate(
-                { ...policy, mode: 'legacy', allowedGroupUuids: ['group'] },
+                {
+                    ...policy,
+                    mode: 'unrestricted',
+                    allowedGroupUuids: ['group'],
+                },
                 { ...operation, userUuid: 'user', groupMember },
             )?.reason ?? null,
         ).toBe(
@@ -161,7 +150,7 @@ test.each([true, false])(
 test('an empty group restriction never passes, even with a stale membership result', () => {
     expect(
         evaluate(
-            { ...policy, mode: 'legacy', allowedGroupUuids: [] },
+            { ...policy, mode: 'unrestricted', allowedGroupUuids: [] },
             { ...operation, userUuid: 'user', groupMember: true },
         )?.reason,
     ).toBe(AiAccessRefusalReason.AGENT_USER_NOT_ALLOWED);
@@ -170,7 +159,7 @@ test('an empty group restriction never passes, even with a stale membership resu
 test('group admission fails closed without a person', () => {
     expect(
         evaluate(
-            { ...policy, mode: 'legacy', allowedGroupUuids: ['group'] },
+            { ...policy, mode: 'unrestricted', allowedGroupUuids: ['group'] },
             operation,
         )?.reason,
     ).toBe(AiAccessRefusalReason.AGENT_USER_NOT_ALLOWED);

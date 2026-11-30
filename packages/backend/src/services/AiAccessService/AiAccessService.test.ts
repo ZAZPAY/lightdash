@@ -2,6 +2,7 @@ import { Ability } from '@casl/ability';
 import {
     AGENT_CLIENT_IDS,
     AgentActorSurface,
+    AgentCapability,
     AgentIdentityConnectEntryPoint,
     AgentIdentityConnectFailureReason,
     AiAccessRefusalReason,
@@ -1064,8 +1065,12 @@ describe('AiAccessService', () => {
         ]);
 
         test.each(
-            (['managed', 'admission', 'people-only'] as const).flatMap((mode) =>
-                (['oauth', 'agent'] as const).map((actor) => ({ mode, actor })),
+            (['restricted', 'admission', 'people-only'] as const).flatMap(
+                (mode) =>
+                    (['oauth', 'agent'] as const).map((actor) => ({
+                        mode,
+                        actor,
+                    })),
             ),
         )(
             'refuses $actor identity changes in $mode mode with human admin access',
@@ -1077,9 +1082,11 @@ describe('AiAccessService', () => {
                     .mockResolvedValue({
                         allowedGroupUuids:
                             mode === 'admission' ? ['allowed-group'] : null,
-                        mode: mode === 'managed' ? 'managed' : 'legacy',
                         version: 1,
-                        allowedCapabilities: null,
+                        allowedCapabilities:
+                            mode !== 'restricted'
+                                ? null
+                                : Object.values(AgentCapability),
                     });
                 const oauth = fromOauth(toSessionUser(admin), {
                     accessToken: 'token',
@@ -7597,6 +7604,94 @@ describe('result producer compatibility', () => {
         expect(authorizeNode).toHaveBeenCalledOnce();
         expect(f.resolveWarehouseCredentials).not.toHaveBeenCalled();
         expect(f.resolvePlan).not.toHaveBeenCalled();
+    });
+
+    describe('unfinished DuckDB steps in a project without a warehouse', () => {
+        // A live explore's result, then a DuckDB step on it, then a DuckDB step on that one
+        const pipeline = (
+            producer: (kind: 'derived') => QueryResultProducer | undefined = (
+                kind,
+            ) => producerFor({ kind }),
+        ) => {
+            const live: QueryHistoryWithLineage = {
+                ...ready(producerFor({ kind: 'no_warehouse_data' })),
+                queryUuid: 'live',
+            };
+            const step = (
+                queryUuid: string,
+                source: string,
+            ): QueryHistoryWithLineage => ({
+                ...ready(producer('derived')),
+                queryUuid,
+                status: QueryHistoryStatus.EXECUTING,
+                duckdbExecutionReferences: { source },
+            });
+            return {
+                live,
+                first: step('first', 'live'),
+                second: step('second', 'first'),
+            };
+        };
+        const withoutWarehouse = () => {
+            const f = fixture(owners[0]);
+            f.projects.getWarehouseCredentialsForBinding.mockRejectedValue(
+                new NotFoundError(
+                    'Cannot find any warehouse credentials for project.',
+                ),
+            );
+            return f;
+        };
+
+        test('a step reading a step still running needs no warehouse credentials', async () => {
+            const f = withoutWarehouse();
+            const { live, first, second } = pipeline();
+            const byUuid: Record<string, QueryHistoryWithLineage> = {
+                live,
+                first,
+            };
+            f.historyModel.get.mockImplementation(
+                async (uuid: string) => byUuid[uuid],
+            );
+            f.historyModel.getDuckdbExecution.mockImplementation(
+                async (uuid: string) =>
+                    byUuid[uuid]?.duckdbExecutionReferences
+                        ? {
+                              references:
+                                  byUuid[uuid].duckdbExecutionReferences,
+                          }
+                        : null,
+            );
+
+            await expect(
+                f.service.assertCanReadResults(account, 'project', second, {
+                    reader: { kind: 'person', authMethod: 'session' },
+                    authorizeNode: vi.fn(async () => undefined),
+                }),
+            ).resolves.toBeNull();
+            expect(
+                f.projects.getWarehouseCredentialsForBinding,
+            ).not.toHaveBeenCalled();
+        });
+
+        test('a running step without its producer is read as a warehouse query', async () => {
+            const f = withoutWarehouse();
+            const { first } = pipeline(() => undefined);
+
+            await expect(
+                f.service.assertCanReadResults(
+                    account,
+                    'project',
+                    { ...first, duckdbExecutionReferences: {} },
+                    {
+                        reader: { kind: 'person', authMethod: 'session' },
+                        authorizeNode: vi.fn(async () => undefined),
+                    },
+                ),
+            ).rejects.toBeInstanceOf(NotFoundError);
+            expect(
+                f.projects.getWarehouseCredentialsForBinding,
+            ).toHaveBeenCalledOnce();
+        });
     });
 
     test('caller-declared MCP context does not establish an agent reader', () => {

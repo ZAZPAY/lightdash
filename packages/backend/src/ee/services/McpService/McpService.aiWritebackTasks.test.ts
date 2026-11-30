@@ -163,7 +163,7 @@ const makeMcpService = ({
         },
         mcpToolCallModel: {
             createToolCall: vi.fn(),
-            findClientInfo: vi.fn(),
+            findSessionClientInfo: vi.fn(),
         },
         projectModel: {},
         projectService: {
@@ -273,7 +273,7 @@ describe('McpService AI writeback MCP tasks', () => {
                                 },
                                 getAgentPermissionService: () => ({
                                     loadRequest: vi.fn().mockResolvedValue({
-                                        enforcementMode: 'managed',
+                                        enforcementMode: 'restricted',
                                     }),
                                     assertOperationWithRequest: vi
                                         .fn()
@@ -534,6 +534,7 @@ describe('McpService AI writeback MCP tasks', () => {
                 await createServerWithWriteback({ cancelRun });
                 vi.mocked(getOAuthScopeContext).mockReturnValue({
                     mode,
+                    clientId: 'client',
                     scopes: ['mcp:read'],
                     record,
                 });

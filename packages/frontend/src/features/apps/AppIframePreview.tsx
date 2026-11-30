@@ -19,6 +19,7 @@ import {
     useState,
 } from 'react';
 import { v4 as uuidv4 } from 'uuid';
+import { registerAppFrame } from './appFrameRegistry';
 import classes from './AppIframePreview.module.css';
 import { type DeliveryCaptureAccumulator } from './deliveryCapture/deliveryCaptureAccumulator';
 import {
@@ -191,6 +192,8 @@ type Props = {
     onInsightAction?: (action: DataAppInsightAction) => void;
     onInsightsInUse?: () => void;
     onInsightInstructionsChange?: (instructions: string | null) => void;
+    /** The org's cap on analysis instructions; the default applies when absent. */
+    analysisTextMaxChars?: number;
     onInsightAnalyseOnLoadChange?: (analyseOnLoad: boolean | null) => void;
     onMountedQueriesChange?: (queryUuids: string[]) => void;
     /** The capture hotkey was pressed inside the app. Absent = no capture. */
@@ -270,6 +273,7 @@ const AppIframePreview = forwardRef<AppIframePreviewHandle, Props>(
             onInsightAction,
             onInsightsInUse,
             onInsightInstructionsChange,
+            analysisTextMaxChars,
             onInsightAnalyseOnLoadChange,
             onMountedQueriesChange,
             onCaptureHotkey,
@@ -430,6 +434,7 @@ const AppIframePreview = forwardRef<AppIframePreviewHandle, Props>(
             onInsightAction,
             onInsightsInUse,
             onInsightInstructionsChange,
+            analysisTextMaxChars,
             onInsightAnalyseOnLoadChange,
             onMountedQueriesChange,
             onCaptureHotkey,
@@ -447,6 +452,16 @@ const AppIframePreview = forwardRef<AppIframePreviewHandle, Props>(
             ref,
             () => ({ captureScreenshot, exportPdf, inspectAt }),
             [captureScreenshot, exportPdf, inspectAt],
+        );
+
+        // A picture of the page cannot see inside this frame: it asks here.
+        useEffect(
+            () =>
+                registerAppFrame({
+                    getElement: () => iframeRef.current,
+                    capture: captureScreenshot,
+                }),
+            [captureScreenshot],
         );
 
         // Reset availability to false when the served bundle changes (new app or

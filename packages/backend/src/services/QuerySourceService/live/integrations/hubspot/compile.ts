@@ -15,22 +15,25 @@ import {
 import {
     getActiveFilterRules,
     getApiName,
+    getCurrentPeriodDateRange,
+    getLiveDateRange,
     getLiveDefinitionName,
     getLiveExplore,
+    getLiveExploreApiName,
+    refuseLiveQuery,
+    toAbsoluteDateRange,
     type LiveCompiledRequest,
-} from '../../explores/definition';
-import { getLiveDateRange, toAbsoluteDateRange } from '../../query/dateRange';
-import { refuseLiveQuery } from '../../query/refuse';
+} from '../../sdk';
 import {
     HUBSPOT_COUNT_REASON,
     HUBSPOT_LABEL_SUFFIX,
     HUBSPOT_MAX_FILTERS,
     HUBSPOT_OBJECT_LABELS,
     HUBSPOT_PIPELINE_STAGES,
-    toHubspotObject,
-    toHubspotPropertyName,
+    toHubspotSearchObject,
     type HubspotPipelineColumn,
-} from './explores';
+} from './api';
+import { toHubspotPropertyName } from './model';
 import { type HubspotFilter, type HubspotRequest } from './run';
 
 // Placeholder for the open side of a one-sided date filter; never sent
@@ -95,34 +98,13 @@ const getNextDateRange = (rule: FilterRule, today: string) => {
     return { startDate: today, endDate: date.toISOString().slice(0, 10) };
 };
 
-/**
- * "In the current" as the whole period, its days still to come included:
- * this month's close dates run to its last day.
- */
-const getCurrentDateRange = (rule: FilterRule, today: string) => {
-    const { startDate } = toAbsoluteDateRange(
-        getLiveDateRange({ rule, defaultDays: 30, today }),
-        today,
-    );
-    const settings: { unitOfTime?: UnitOfTime } = rule.settings ?? {};
-    const unit = settings.unitOfTime ?? UnitOfTime.days;
-    const end = new Date(`${startDate}T00:00:00Z`);
-    const months = NEXT_MONTHS[unit];
-    if (unit === UnitOfTime.weeks) {
-        end.setUTCDate(end.getUTCDate() + 6);
-    } else if (months !== undefined) {
-        end.setUTCMonth(end.getUTCMonth() + months, 0);
-    }
-    return { startDate, endDate: end.toISOString().slice(0, 10) };
-};
-
 /** The whole UTC days a date filter covers, both ends included. */
 const getDateRange = (rule: FilterRule, today: string) => {
     switch (rule.operator) {
         case FilterOperator.IN_THE_NEXT:
             return getNextDateRange(rule, today);
         case FilterOperator.IN_THE_CURRENT:
-            return getCurrentDateRange(rule, today);
+            return getCurrentPeriodDateRange(rule, today);
         default:
             return toAbsoluteDateRange(
                 getLiveDateRange({
@@ -201,6 +183,12 @@ const toFilters = ({
 }): HubspotFilter[] => {
     const values = rule.values ?? [];
     const label = `"${rule.target.fieldId}"`;
+    if (rule.operator === FilterOperator.NOT_NULL) {
+        return [{ propertyName, operator: 'HAS_PROPERTY' }];
+    }
+    if (rule.operator === FilterOperator.NULL) {
+        return [{ propertyName, operator: 'NOT_HAS_PROPERTY' }];
+    }
     if (type === DimensionType.DATE || type === DimensionType.TIMESTAMP) {
         return toDateFilters(rule, propertyName, today);
     }
@@ -286,7 +274,8 @@ const toFilters = ({
 
 /**
  * A label field's filter as one on its property: labels turn back into the
- * internal values HubSpot filters by, and values it doesn't know stay as they are.
+ * internal values HubSpot filters by, every value sharing a label (stages
+ * named alike in two pipelines), and values it doesn't know stay as they are.
  */
 const toPropertyRule = (
     rule: FilterRule,
@@ -295,17 +284,21 @@ const toPropertyRule = (
     if (!valueLabels) {
         return rule;
     }
-    const byLabel = new Map(
-        Object.entries(valueLabels).map(([value, label]) => [
-            label.toLowerCase(),
-            value,
-        ]),
-    );
+    const byLabel = new Map<string, string[]>();
+    Object.entries(valueLabels).forEach(([value, label]) => {
+        const key = label.toLowerCase();
+        byLabel.set(key, [...(byLabel.get(key) ?? []), value]);
+    });
     return {
         ...rule,
-        values: (rule.values ?? []).map(
-            (value) => byLabel.get(String(value).toLowerCase()) ?? value,
-        ),
+        values: [
+            ...new Set(
+                (rule.values ?? []).flatMap(
+                    (value) =>
+                        byLabel.get(String(value).toLowerCase()) ?? [value],
+                ),
+            ),
+        ],
     };
 };
 
@@ -406,7 +399,10 @@ export const compileHubspotQuery = ({
     if (definitionName === HUBSPOT_PIPELINE_STAGES) {
         return compilePipelineStages(apiSource, metricQuery);
     }
-    const object = toHubspotObject(definitionName);
+    const object = toHubspotSearchObject(
+        getLiveExploreApiName(explore),
+        definitionName,
+    );
     const itemsMap = getItemMap(explore);
     const apiName = (fieldId: string) => getApiName(apiSource, fieldId);
     const valueLabelsOf = (fieldId: string) =>
@@ -436,7 +432,7 @@ export const compileHubspotQuery = ({
     }
 
     if (metricQuery.metrics.length > 0) {
-        // The shared check only knows the built-in fields, not scanned ones
+        // The shared check only knows the declared fields, not scanned ones
         if (metricQuery.dimensions.length > 0) {
             throw new ParameterError(HUBSPOT_COUNT_REASON);
         }

@@ -8,17 +8,17 @@ import {
 } from '@lightdash/common';
 import { z } from 'zod';
 import {
-    type LiveCalls,
     type LiveColumn,
     type LiveRunArgs,
     type LiveRunResult,
-} from '../../types';
+    type LiveRuntime,
+} from '../../sdk';
 import {
     getMixpanelPropertyName,
     MIXPANEL_MAX_RETENTION_PERIODS,
     MIXPANEL_PROPERTIES,
     type MixpanelProperty,
-} from './explores';
+} from './api';
 
 const LABEL = LIVE_INTEGRATION_CATALOG[ApiConnectorType.MIXPANEL].messageLabel;
 
@@ -60,6 +60,7 @@ export type MixpanelSegmentationMetric =
 /** One Mixpanel Query API report, as compile writes it and agents send it. */
 export const mixpanelRequestSchema = z
     .discriminatedUnion('endpoint', [
+        z.object({ endpoint: z.literal('event_names') }).strict(),
         z.object({ endpoint: z.literal('top_events') }).strict(),
         z
             .object({
@@ -162,13 +163,13 @@ type Params = [string, string | number][];
 
 /** Every Query API call names its project. */
 const get = <T>(
-    calls: LiveCalls,
+    runtime: LiveRuntime,
     projectId: string,
     path: string,
     params: Params,
     schema: z.ZodType<T>,
 ) =>
-    calls.fetch(
+    runtime.fetch(
         {
             method: 'GET',
             path,
@@ -252,7 +253,7 @@ const toSegmentLabel = (label: string) =>
 const runSegmentation = async (
     request: Extract<MixpanelRequest, { endpoint: 'segmentation' }>,
     projectId: string,
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ) => {
     const where = toWhereExpression(request.filters);
     const days = countDays(request.start, request.end);
@@ -264,7 +265,7 @@ const runSegmentation = async (
             ({ event, metric }) =>
                 () =>
                     get(
-                        calls,
+                        runtime,
                         projectId,
                         MIXPANEL_PATHS.segmentation,
                         [
@@ -400,10 +401,10 @@ const FUNNEL_COLUMNS: LiveColumn[] = [
 const runFunnel = async (
     request: Extract<MixpanelRequest, { endpoint: 'funnel' }>,
     projectId: string,
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ) => {
     const { data } = await get(
-        calls,
+        runtime,
         projectId,
         MIXPANEL_PATHS.funnels,
         [
@@ -503,7 +504,7 @@ export const getRetentionPeriods = (
 const runRetention = async (
     request: Extract<MixpanelRequest, { endpoint: 'retention' }>,
     projectId: string,
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ) => {
     const periods = getRetentionPeriods(
         request.start,
@@ -511,7 +512,7 @@ const runRetention = async (
         request.unit,
     );
     const response = await get(
-        calls,
+        runtime,
         projectId,
         MIXPANEL_PATHS.retention,
         [
@@ -561,6 +562,26 @@ const runRetention = async (
     };
 };
 
+/** Event names to ask for; one more than the row cap tells a longer list apart. */
+const EVENT_NAMES_LIMIT = MIXPANEL_MAX_QUERY_ROWS + 1;
+
+const runEventNames = async (projectId: string, runtime: LiveRuntime) => {
+    const names = await get(
+        runtime,
+        projectId,
+        MIXPANEL_PATHS.eventNames,
+        [
+            ['type', 'general'],
+            ['limit', EVENT_NAMES_LIMIT],
+        ],
+        z.array(z.string()),
+    );
+    return {
+        columns: [{ name: 'event', type: DimensionType.STRING }],
+        rows: names.map((event) => ({ event })),
+    };
+};
+
 /** Events Mixpanel ranks for today; it returns at most this many. */
 const TOP_EVENTS_LIMIT = 100;
 
@@ -574,9 +595,9 @@ const topEventsResponseSchema = z.object({
     ),
 });
 
-const runTopEvents = async (projectId: string, calls: LiveCalls) => {
+const runTopEvents = async (projectId: string, runtime: LiveRuntime) => {
     const { events } = await get(
-        calls,
+        runtime,
         projectId,
         MIXPANEL_PATHS.topEvents,
         [
@@ -602,17 +623,19 @@ const runTopEvents = async (projectId: string, calls: LiveCalls) => {
 const runRequest = (
     request: MixpanelRequest,
     projectId: string,
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ): Promise<{ columns: LiveColumn[]; rows: Row[]; truncated?: boolean }> => {
     switch (request.endpoint) {
+        case 'event_names':
+            return runEventNames(projectId, runtime);
         case 'top_events':
-            return runTopEvents(projectId, calls);
+            return runTopEvents(projectId, runtime);
         case 'segmentation':
-            return runSegmentation(request, projectId, calls);
+            return runSegmentation(request, projectId, runtime);
         case 'funnel':
-            return runFunnel(request, projectId, calls);
+            return runFunnel(request, projectId, runtime);
         case 'retention':
-            return runRetention(request, projectId, calls);
+            return runRetention(request, projectId, runtime);
         default:
             throw new Error(`Unknown ${LABEL} endpoint`);
     }
@@ -627,7 +650,7 @@ export const runMixpanelQuery = async ({
     settings,
     request,
     limit,
-    calls,
+    runtime,
 }: LiveRunArgs<
     ApiConnectorType.MIXPANEL,
     MixpanelRequest
@@ -635,7 +658,7 @@ export const runMixpanelQuery = async ({
     const { columns, rows, truncated } = await runRequest(
         request,
         settings.projectId,
-        calls,
+        runtime,
     );
     const rowLimit = Math.min(limit, MIXPANEL_MAX_QUERY_ROWS);
     return {

@@ -1,7 +1,9 @@
 import {
     ApiConnectorType,
     DimensionType,
+    getPylonOrigin,
     ParameterError,
+    PYLON_REGION_ORIGINS,
     TooManyRequestsError,
     UnexpectedServerError,
     WarehouseConnectionError,
@@ -10,6 +12,7 @@ import {
 import { pylonIntegration } from '.';
 import { connectLiveSource } from '../../liveSource.mock';
 import { type LiveHttpResponse } from '../../types';
+import { PYLON_MAX_QUERY_ROWS } from './run';
 
 // Synthetic fixtures only: never paste rows from a real Pylon workspace here.
 
@@ -818,7 +821,7 @@ describe('pylonIntegration requests and errors', () => {
         [
             response({ message: 'forbidden' }, 403),
             WarehouseConnectionError,
-            'created by admins',
+            'Settings, Integrations & dev, API, Tokens',
         ],
         [
             response({}, 429, { 'retry-after': '12' }),
@@ -852,5 +855,67 @@ describe('pylonIntegration requests and errors', () => {
         await expect(
             run(source, { kind: 'issues', columns: ['number'] }),
         ).rejects.toThrow();
+    });
+});
+
+describe('pylonIntegration paging', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('stops paging after 20 seconds, naming the pages read', async () => {
+        let clock = Date.parse('2026-11-30T12:00:00Z');
+        vi.spyOn(Date, 'now').mockImplementation(() => clock);
+        const full = (from: number) =>
+            Array.from({ length: 1_000 }, (_, index) => issue(from + index));
+        const send = vi.fn(async () => {
+            clock += 7_000;
+            return page(full(send.mock.calls.length * 1_000), 'next');
+        });
+        const source = connectLiveSource(
+            pylonIntegration,
+            { connector: ApiConnectorType.PYLON },
+            send,
+        );
+
+        await expect(
+            run(
+                source,
+                {
+                    kind: 'issues',
+                    columns: ['number'],
+                    filters: [LAST_30_DAYS],
+                },
+                PYLON_MAX_QUERY_ROWS,
+            ),
+        ).rejects.toThrow(
+            'Pylon read 3 pages (3,000 rows), as many as fit in the time one query may take, and there are more',
+        );
+        expect(send).toHaveBeenCalledTimes(3);
+    });
+});
+
+describe('pylonConnection regions', () => {
+    const { connection } = pylonIntegration;
+
+    it("calls the EU host for an EU workspace's source", () => {
+        expect(connection.origins).toEqual([
+            PYLON_REGION_ORIGINS.us,
+            PYLON_REGION_ORIGINS.eu,
+        ]);
+        expect(
+            connection.describeTarget({
+                settings: { connector: ApiConnectorType.PYLON },
+                origin: PYLON_REGION_ORIGINS.eu,
+                targetLabel: null,
+            }),
+        ).toContain('EU region');
+    });
+
+    it('picks the region from the token prefix', () => {
+        expect(getPylonOrigin(' pylon_api_eu_abc ')).toBe(
+            PYLON_REGION_ORIGINS.eu,
+        );
+        expect(getPylonOrigin('pylon_api_abc')).toBe(PYLON_REGION_ORIGINS.us);
     });
 });

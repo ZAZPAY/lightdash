@@ -1,24 +1,24 @@
 import {
     FilterOperator,
     flattenFilterGroup,
+    getItemLabelWithoutTableName,
+    getItemMap,
     ParameterError,
     type Explore,
     type FilterRule,
     type MetricQuery,
 } from '@lightdash/common';
 import {
+    escapeRe2,
     getApiName,
+    getLiveDateRange,
     getLiveExplore,
     getLiveRequestLimit,
-    type LiveCompiledRequest,
-} from '../../explores/definition';
-import {
-    getLiveDateRange,
+    refuseLiveQuery,
     splitDateRangeFilter,
     toAbsoluteDateRange,
-} from '../../query/dateRange';
-import { escapeRe2 } from '../../query/escapeRe2';
-import { refuseLiveQuery } from '../../query/refuse';
+    type LiveCompiledRequest,
+} from '../../sdk';
 
 const anyOf = (values: string[]) => {
     const escaped = values.map(escapeRe2);
@@ -115,6 +115,12 @@ export const getSearchConsoleEarliestDate = (today: string): string => {
     return date.toISOString().slice(0, 10);
 };
 
+/** A sort's field as the refusal names it, e.g. "Click-through rate". */
+const toSortName = (explore: Explore, fieldId: string) => {
+    const item = getItemMap(explore)[fieldId];
+    return item ? getItemLabelWithoutTableName(item) : fieldId;
+};
+
 /**
  * Compiles a metric query on a Search Console explore into one Search
  * Analytics request. The API always orders by clicks, so any other sort
@@ -189,6 +195,9 @@ export const compileSearchConsoleQuery = ({
             ? { dimensionFilterGroups: [{ groupType: 'and', filters }] }
             : {}),
         rowLimit: getLiveRequestLimit(metricQuery.limit, localSorts, maxRows),
+        ...(localSorts.length > 0
+            ? { sortedBy: toSortName(explore, localSorts[0].fieldId) }
+            : {}),
     };
     return {
         query: JSON.stringify(request),

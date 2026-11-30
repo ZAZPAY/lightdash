@@ -4,14 +4,16 @@ import {
     DimensionType,
     LIVE_INTEGRATION_CATALOG,
     UnexpectedServerError,
+    WarehouseQueryError,
 } from '@lightdash/common';
 import { z } from 'zod';
 import {
-    type LiveCalls,
+    refuseLiveQuery,
     type LiveColumn,
     type LiveRunArgs,
     type LiveRunResult,
-} from '../../types';
+    type LiveRuntime,
+} from '../../sdk';
 
 const LABEL = LIVE_INTEGRATION_CATALOG[ApiConnectorType.AMPLITUDE].messageLabel;
 
@@ -177,12 +179,12 @@ const rangeParams = (request: {
 ];
 
 const get = <T>(
-    calls: LiveCalls,
+    runtime: LiveRuntime,
     path: string,
     params: [string, string | number][],
     schema: z.ZodType<T>,
 ) =>
-    calls.fetch(
+    runtime.fetch(
         { method: 'GET', path, rawQuery: toRawQuery(params), body: undefined },
         schema,
     );
@@ -382,7 +384,7 @@ const mergeRows = () => {
 
 const runSegmentation = async (
     request: Extract<AmplitudeRequest, { endpoint: 'segmentation' }>,
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ) => {
     const dateColumn =
         request.interval === null
@@ -397,7 +399,7 @@ const runSegmentation = async (
             ({ event, metric }) =>
                 () =>
                     get(
-                        calls,
+                        runtime,
                         AMPLITUDE_PATHS.segmentation,
                         [
                             [
@@ -478,7 +480,7 @@ const runSegmentation = async (
 
 const runUsers = async (
     request: Extract<AmplitudeRequest, { endpoint: 'users' }>,
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ) => {
     const dateColumn = AMPLITUDE_DATE_COLUMNS[request.interval];
     const merged = mergeRows();
@@ -486,7 +488,7 @@ const runUsers = async (
         request.metrics.map(
             (metric) => () =>
                 get(
-                    calls,
+                    runtime,
                     AMPLITUDE_PATHS.users,
                     [
                         ['m', metric],
@@ -550,10 +552,10 @@ const toSeconds = (milliseconds: number | null | undefined) =>
 
 const runFunnel = async (
     request: Extract<AmplitudeRequest, { endpoint: 'funnel' }>,
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ) => {
     const { data } = await get(
-        calls,
+        runtime,
         AMPLITUDE_PATHS.funnels,
         [
             ...request.steps.map((step): [string, string] => [
@@ -607,10 +609,10 @@ const toRetentionRows = (
 
 const runRetention = async (
     request: Extract<AmplitudeRequest, { endpoint: 'retention' }>,
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ) => {
     const { data } = await get(
-        calls,
+        runtime,
         AMPLITUDE_PATHS.retention,
         [
             ['se', JSON.stringify(toEventObject(request.startEvent))],
@@ -659,14 +661,14 @@ const runRetention = async (
 
 const runSessions = async (
     request: Extract<AmplitudeRequest, { endpoint: 'sessions' }>,
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ) => {
     const merged = mergeRows();
     const responses = await inSequence(
         request.metrics.map(
             (metric) => () =>
                 get(
-                    calls,
+                    runtime,
                     metric === 'average'
                         ? AMPLITUDE_PATHS.sessionLength
                         : AMPLITUDE_PATHS.sessionsPerUser,
@@ -699,22 +701,64 @@ const runSessions = async (
 
 const runRequest = (
     request: AmplitudeRequest,
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ): Promise<{ columns: LiveColumn[]; rows: Row[]; truncated?: boolean }> => {
     switch (request.endpoint) {
         case 'segmentation':
-            return runSegmentation(request, calls);
+            return runSegmentation(request, runtime);
         case 'users':
-            return runUsers(request, calls);
+            return runUsers(request, runtime);
         case 'funnel':
-            return runFunnel(request, calls);
+            return runFunnel(request, runtime);
         case 'retention':
-            return runRetention(request, calls);
+            return runRetention(request, runtime);
         case 'sessions':
-            return runSessions(request, calls);
+            return runSessions(request, runtime);
         default:
             throw new Error(`Unknown ${LABEL} endpoint`);
     }
+};
+
+/** The event names a report asks Amplitude for, built-in ones (`_all`) left out. */
+const getRequestedEvents = (request: AmplitudeRequest): string[] => {
+    switch (request.endpoint) {
+        case 'segmentation':
+            return request.events;
+        case 'funnel':
+            return request.steps;
+        case 'retention':
+            return [request.startEvent, request.returnEvent];
+        default:
+            return [];
+    }
+};
+
+/**
+ * Amplitude answers a name the project doesn't track with `Invalid <name>`.
+ * That's the query's to fix, so it's a refusal saying where the names are,
+ * not an Amplitude error we report.
+ */
+const toUnknownNameRefusal = (request: AmplitudeRequest, error: unknown) => {
+    if (!(error instanceof WarehouseQueryError)) return null;
+    const isInvalid = (name: string) =>
+        error.message.endsWith(`: Invalid ${name}.`);
+    const event = getRequestedEvents(request)
+        .filter((name) => !name.startsWith('_'))
+        .find(isInvalid);
+    if (event !== undefined) {
+        return refuseLiveQuery(
+            'live_source.refused.unknown_value',
+            `${LABEL} has no event named "${event}" in this project. Event names are case-sensitive raw names, not display names: copy them from Data > Events in ${LABEL} rather than trying other spellings.`,
+        );
+    }
+    const groupBy = 'groupBy' in request ? request.groupBy : null;
+    if (groupBy && isInvalid(`user property ${groupBy}`)) {
+        return refuseLiveQuery(
+            'live_source.refused.unknown_value',
+            `${LABEL} has no user property "${groupBy}" in this project. Property names are case-sensitive raw names: copy them from Data > Properties in ${LABEL}.`,
+        );
+    }
+    return null;
 };
 
 /**
@@ -725,12 +769,17 @@ const runRequest = (
 export const runAmplitudeQuery = async ({
     request,
     limit,
-    calls,
+    runtime,
 }: LiveRunArgs<
     ApiConnectorType.AMPLITUDE,
     AmplitudeRequest
 >): Promise<LiveRunResult> => {
-    const { columns, rows, truncated } = await runRequest(request, calls);
+    const { columns, rows, truncated } = await runRequest(
+        request,
+        runtime,
+    ).catch((error: unknown) => {
+        throw toUnknownNameRefusal(request, error) ?? error;
+    });
     const rowLimit = Math.min(limit, AMPLITUDE_MAX_QUERY_ROWS);
     return {
         columns,

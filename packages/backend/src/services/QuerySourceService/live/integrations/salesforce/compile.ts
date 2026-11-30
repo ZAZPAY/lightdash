@@ -15,14 +15,16 @@ import {
 } from '@lightdash/common';
 import {
     getApiName,
+    getLiveDateRange,
     getLiveDefinitionName,
     getLiveExplore,
+    getLiveExploreApiName,
+    toAbsoluteDateRange,
     toFieldCombinationIssue,
     toLiveQueryError,
     type LiveCompiledRequest,
-} from '../../explores/definition';
-import { getLiveDateRange, toAbsoluteDateRange } from '../../query/dateRange';
-import { toSalesforceObject } from './explores';
+} from '../../sdk';
+import { toSalesforceObject } from './api';
 import {
     parseSalesforceExpression,
     type SalesforceColumnType,
@@ -359,7 +361,10 @@ export const compileSalesforceQuery = ({
         : null;
 
     const request: SalesforceRequest = {
-        object: toSalesforceObject(getLiveDefinitionName(explore)),
+        // A discovered object's explore names it; a declared one is named for it
+        object:
+            getLiveExploreApiName(explore) ??
+            toSalesforceObject(getLiveDefinitionName(explore)),
         kind: isAggregate ? 'aggregate' : 'records',
         columns: [
             ...metricQuery.dimensions.map((fieldId) => ({

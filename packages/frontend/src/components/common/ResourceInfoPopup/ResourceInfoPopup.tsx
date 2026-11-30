@@ -25,7 +25,6 @@ import {
     IconClock,
     IconCopy,
     IconEye,
-    IconFolder,
     IconHash,
     IconHistory,
     IconInfoCircle,
@@ -36,6 +35,7 @@ import { Link } from 'react-router';
 import ManagedFromRepositoryRow from '../../../features/contentAsCode/components/ManagedFromRepositoryRow';
 import { useOptionalProjectRoute } from '../../../hooks/useProjectRoute';
 import { useTimeAgo } from '../../../hooks/useTimeAgo';
+import { SpaceIcon } from '../ContentIcons';
 import MantineIcon from '../MantineIcon';
 import InfoRow from '../PageHeader/InfoRow';
 import ViewsCountPopover from '../ViewsCountPopover';
@@ -61,6 +61,8 @@ export type ResourceInfoPopupProps = {
         source: ContentAsCodeRepositorySource;
     };
     updatedAt?: Date | string | null;
+    /** Name of the last editor, shown next to the modified time. */
+    updatedBy?: string;
     spaceName?: string;
     spaceUuid?: string | null;
     projectUuid: string;
@@ -97,6 +99,7 @@ export const ResourceInfoPopupContent: FC<ResourceInfoPopupProps> = ({
     slug,
     managedFromRepository,
     updatedAt,
+    updatedBy,
     spaceName,
     spaceUuid,
     projectUuid,
@@ -161,7 +164,7 @@ export const ResourceInfoPopupContent: FC<ResourceInfoPopupProps> = ({
             <Stack gap={10}>
                 {updatedAt && (
                     <InfoRow icon={IconClock} label="Last modified">
-                        {timeAgo}
+                        {updatedBy ? `${timeAgo} by ${updatedBy}` : timeAgo}
                     </InfoRow>
                 )}
 
@@ -180,7 +183,7 @@ export const ResourceInfoPopupContent: FC<ResourceInfoPopupProps> = ({
                 ) : null}
 
                 {spaceName && spaceUuid && (
-                    <InfoRow icon={IconFolder} label="Space">
+                    <InfoRow icon={SpaceIcon} label="Space">
                         <Anchor
                             component={Link}
                             to={`/projects/${projectUrlIdentifier}/spaces/${spaceUuid}`}

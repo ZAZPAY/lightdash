@@ -22,19 +22,20 @@ import {
 } from '@mantine/core';
 import {
     IconAlertTriangleFilled,
-    IconChartBar,
     IconChevronLeft,
-    IconLayoutDashboard,
+    IconPlayerSkipForwardFilled,
     IconX,
 } from '@tabler/icons-react';
 import dayjs from 'dayjs';
-import { useMemo, type FC } from 'react';
+import { useMemo, type ComponentProps, type FC } from 'react';
+import { BarChartIcon, DashboardIcon } from '../common/ContentIcons';
 import MantineIcon from '../common/MantineIcon';
 import MantineModal from '../common/MantineModal';
 import classes from './RunDetailsModal.module.css';
 import {
     formatTaskName,
     formatTime,
+    getJobStatusMessage,
     getLogStatusIconWithoutTooltip,
     getSchedulerIconRaw,
 } from './SchedulersViewUtils';
@@ -49,6 +50,8 @@ type JobSummary = {
     finalStatus: SchedulerRunLog['status'];
     errorDetails: string | null;
     batchResult: BatchDeliveryResult | null;
+    // A Google Sheets run that stopped because a newer run took over the tab.
+    superseded: boolean;
 };
 
 type RunDetailsModalProps = {
@@ -132,9 +135,11 @@ const JobTimingInfo: FC<{
     startedAt: Date | null;
     completedAt: Date | null;
     status: SchedulerJobStatus;
-}> = ({ startedAt, completedAt, status }) => {
+    endLabel?: string;
+}> = ({ startedAt, completedAt, status, endLabel: endLabelOverride }) => {
     const endLabel =
-        status === SchedulerJobStatus.ERROR ? 'failed' : 'completed';
+        endLabelOverride ??
+        (status === SchedulerJobStatus.ERROR ? 'failed' : 'completed');
 
     return (
         <Group gap="md" wrap="nowrap" w={240}>
@@ -249,7 +254,64 @@ const getPartialFailureKey = (
     return index;
 };
 
+// A Google Sheets run that stopped because a newer run took over the tab.
+// Not a failure: the newer run writes the tab.
+const SupersededJobRow: FC<{
+    job: JobSummary;
+    getTargetDisplayName: (
+        target: string | null,
+        targetType: SchedulerRunLog['targetType'],
+    ) => string | null;
+}> = ({ job, getTargetDisplayName }) => (
+    <Box p="sm" className={classes.jobCard}>
+        <Group gap="md" wrap="nowrap">
+            <MantineIcon icon={IconPlayerSkipForwardFilled} color="gray.6" />
+            <Stack gap={4} flex={1}>
+                <Box>
+                    <Text fz="sm" fw={500}>
+                        {formatTaskName(job.task)}
+                    </Text>
+                    {job.target && (
+                        <Text fz="xs" c="dimmed">
+                            {getTargetDisplayName(job.target, job.targetType)}
+                        </Text>
+                    )}
+                </Box>
+                <Text fz="xs" c="dimmed">
+                    Stopped: a newer run took over this tab
+                </Text>
+            </Stack>
+            <JobTimingInfo
+                startedAt={job.startedAt}
+                completedAt={job.completedAt}
+                status={job.finalStatus}
+                endLabel="stopped"
+            />
+        </Group>
+    </Box>
+);
+
 // Unified component for job rows (success, failure, partial failure)
+// A retried job logs an error per failed attempt before its final outcome
+const getLatestTerminalLog = (
+    logs: SchedulerRunLog[],
+): SchedulerRunLog | undefined =>
+    logs
+        .filter(
+            (log) =>
+                log.status === SchedulerJobStatus.COMPLETED ||
+                log.status === SchedulerJobStatus.ERROR,
+        )
+        .reduce<SchedulerRunLog | undefined>(
+            (latest, log) =>
+                latest &&
+                new Date(latest.createdAt).getTime() >
+                    new Date(log.createdAt).getTime()
+                    ? latest
+                    : log,
+            undefined,
+        );
+
 const JobRow: FC<{
     job: JobSummary;
     run: SchedulerRun;
@@ -271,6 +333,12 @@ const JobRow: FC<{
         job.task === 'handleScheduledDelivery' &&
         job.finalStatus === SchedulerJobStatus.COMPLETED &&
         partialFailures.length > 0;
+    // A delivery where every chart failed is an error that still lists them
+    const hasFailureList =
+        isPartialFailure ||
+        (isError &&
+            job.task === 'handleScheduledDelivery' &&
+            partialFailures.length > 0);
     const hasDetails = isError || isPartialFailure;
 
     // Determine status icon
@@ -343,18 +411,9 @@ const JobRow: FC<{
         return `Completed with ${parts.join(' and ')}`;
     };
 
-    const statusMessage = isError ? (
-        <Text fz="xs" c="red.7">
-            Job failed
-        </Text>
-    ) : isPartialFailure ? (
-        <Text fz="xs" c="orange.7">
-            {getPartialFailureMessage()}
-        </Text>
-    ) : (
-        <Text fz="xs" c="green.7">
-            Completed successfully
-        </Text>
+    const statusMessage = getJobStatusMessage(
+        job.finalStatus,
+        isPartialFailure ? getPartialFailureMessage() : null,
     );
 
     // Subtitle: format for handleScheduledDelivery, target for others
@@ -385,7 +444,9 @@ const JobRow: FC<{
                     </Text>
                     {subtitle}
                 </Box>
-                {statusMessage}
+                <Text fz="xs" c={statusMessage.color}>
+                    {statusMessage.label}
+                </Text>
             </Stack>
             <JobTimingInfo
                 startedAt={job.startedAt}
@@ -413,7 +474,7 @@ const JobRow: FC<{
                     {job.errorDetails}
                 </Code>
             )}
-            {isPartialFailure && (
+            {hasFailureList && (
                 <Stack gap="xs">
                     {partialFailures.map((failure, index) => {
                         return (
@@ -501,6 +562,32 @@ const JobStatusSummaryHeader: FC<{
             Jobs ({totalCount})
         </Text>
     );
+};
+
+// Picks the row for a job: batch delivery, superseded Google Sheets run, or
+// any other job.
+const JobRowForJob: FC<
+    ComponentProps<typeof JobRow> & {
+        getSlackChannelName: (channelId: string) => string | null;
+    }
+> = ({ getSlackChannelName, ...props }) => {
+    if (props.job.batchResult) {
+        return (
+            <BatchJobRow
+                job={props.job}
+                getSlackChannelName={getSlackChannelName}
+            />
+        );
+    }
+    if (props.job.superseded) {
+        return (
+            <SupersededJobRow
+                job={props.job}
+                getTargetDisplayName={props.getTargetDisplayName}
+            />
+        );
+    }
+    return <JobRow {...props} />;
 };
 
 const BatchJobRow: FC<{
@@ -651,12 +738,8 @@ const RunDetailsModal: FC<RunDetailsModalProps> = ({
                     (log) => log.status === SchedulerJobStatus.STARTED,
                 );
 
-                // Find completed or error event (final status)
-                const completedLog = logs.find(
-                    (log) =>
-                        log.status === SchedulerJobStatus.COMPLETED ||
-                        log.status === SchedulerJobStatus.ERROR,
-                );
+                // Final status: the last attempt's, not an earlier retry's
+                const completedLog = getLatestTerminalLog(logs);
 
                 // Get target info from started log (or first log with target, or first log)
                 const logWithTarget =
@@ -688,6 +771,9 @@ const RunDetailsModal: FC<RunDetailsModalProps> = ({
                             ? (completedLog.details?.error as string) || null
                             : null,
                     batchResult,
+                    superseded:
+                        completedLog?.status === SchedulerJobStatus.ERROR &&
+                        completedLog.details?.superseded === true,
                 };
             })
             .sort((a, b) => {
@@ -718,7 +804,8 @@ const RunDetailsModal: FC<RunDetailsModalProps> = ({
         // Count failed jobs (including batch jobs where all targets failed)
         const errorCount = jobSummaries.filter(
             (job) =>
-                job.finalStatus === SchedulerJobStatus.ERROR ||
+                (job.finalStatus === SchedulerJobStatus.ERROR &&
+                    !job.superseded) ||
                 (job.batchResult &&
                     job.batchResult.succeeded === 0 &&
                     job.batchResult.failed > 0),
@@ -736,12 +823,11 @@ const RunDetailsModal: FC<RunDetailsModalProps> = ({
     const partialFailures = useMemo<PartialFailure[]>(() => {
         if (!childLogs) return [];
 
-        // Find the parent job's completed log (handleScheduledDelivery task)
-        const parentCompletedLog = childLogs.find(
-            (log) =>
-                log.isParent &&
-                log.task === 'handleScheduledDelivery' &&
-                log.status === SchedulerJobStatus.COMPLETED,
+        // The parent job's final log (handleScheduledDelivery task)
+        const parentCompletedLog = getLatestTerminalLog(
+            childLogs.filter(
+                (log) => log.isParent && log.task === 'handleScheduledDelivery',
+            ),
         );
 
         if (!parentCompletedLog?.details?.partialFailures) return [];
@@ -780,8 +866,8 @@ const RunDetailsModal: FC<RunDetailsModalProps> = ({
                                 <MantineIcon
                                     icon={
                                         run.resourceType === 'chart'
-                                            ? IconChartBar
-                                            : IconLayoutDashboard
+                                            ? BarChartIcon
+                                            : DashboardIcon
                                     }
                                     size="sm"
                                     color="dimmed"
@@ -846,30 +932,17 @@ const RunDetailsModal: FC<RunDetailsModalProps> = ({
                         </Center>
                     ) : jobSummaries.length > 0 ? (
                         <Stack gap="xs">
-                            {jobSummaries.map((job) =>
-                                job.batchResult ? (
-                                    <BatchJobRow
-                                        key={job.jobId}
-                                        job={job}
-                                        getSlackChannelName={
-                                            getSlackChannelName
-                                        }
-                                    />
-                                ) : (
-                                    <JobRow
-                                        key={job.jobId}
-                                        job={job}
-                                        run={run}
-                                        partialFailures={partialFailures}
-                                        getTargetDisplayName={
-                                            getTargetDisplayName
-                                        }
-                                        getFormatDisplayName={
-                                            getFormatDisplayName
-                                        }
-                                    />
-                                ),
-                            )}
+                            {jobSummaries.map((job) => (
+                                <JobRowForJob
+                                    key={job.jobId}
+                                    job={job}
+                                    run={run}
+                                    partialFailures={partialFailures}
+                                    getSlackChannelName={getSlackChannelName}
+                                    getTargetDisplayName={getTargetDisplayName}
+                                    getFormatDisplayName={getFormatDisplayName}
+                                />
+                            ))}
                         </Stack>
                     ) : (
                         <Text fz="sm" c="dimmed">

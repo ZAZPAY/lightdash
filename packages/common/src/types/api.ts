@@ -1,4 +1,5 @@
 import { type ExploreWarningReport } from '../compiler/compilationReport';
+import { type ApiComposerChartParametersResponse } from '../composer/composerChart';
 // Note: EE types removed from direct import to avoid circular module resolution
 // They are still available via the re-export below: export * from './ee';
 import type {
@@ -96,6 +97,7 @@ import type {
     ApiLiveSourceAccessResponse,
     ApiLiveSourceContentUsageResponse,
     ApiLiveSourceFieldsResponse,
+    ApiLiveSourceRefreshResponse,
     ApiManagedAgentActionResponse,
     ApiManagedAgentRunResponse,
     ApiManagedAgentRunsListResponse,
@@ -144,6 +146,7 @@ import type { PivotValuesColumn } from '../visualizations/types';
 import {
     type AgentCapabilityPolicy,
     type AgentCapabilityPolicyOverview,
+    type AgentProjectCapabilityPolicy,
 } from './agentCapabilityPolicy';
 import {
     type AgentConnectionApprovalDecisionResponse,
@@ -334,6 +337,7 @@ import type {
     LinearProject,
     LinearTeam,
 } from './linear';
+import { type LiveResultNotice } from './liveResultNotices';
 import {
     type ApiCompiledMergeQueryResults,
     type MergeFieldOrigins,
@@ -483,6 +487,7 @@ import {
 } from './scheduler';
 import { type SchedulerWithLogs } from './schedulerLog';
 import { type SearchResults } from './search';
+import { type ApiSecurityContactsResponse } from './securityContacts';
 import {
     type ApiSemanticLayerDraftApplyResponse,
     type ApiSemanticLayerDraftedModelsResponse,
@@ -897,8 +902,6 @@ export type HealthState = {
     hasLinkedInAdsOAuth: boolean;
     hasSalesforceOAuth: boolean;
     hasGoogleLiveSources: boolean;
-    /** Whether the Hydra test integration is registered on this server. */
-    hasHydraLiveSource: boolean;
     hasHeadlessBrowser: boolean;
     hasManagedAnalytics?: boolean;
     hasExtendedUsageAnalytics: boolean;
@@ -1298,6 +1301,11 @@ export type QueryResultsPreAggregate = {
 export type QueryResultsMetadata = {
     performance: QueryResultsPerformance;
     preAggregate: QueryResultsPreAggregate | null;
+    /**
+     * What a live data source result leaves out, such as rows past the
+     * integration's cap; absent for other queries.
+     */
+    liveResultNotices?: LiveResultNotice[];
 };
 
 export type ReadyQueryResultsPage = ResultsPaginationMetadata<ResultRow> & {
@@ -1503,6 +1511,8 @@ type ApiResults =
     | AgentConnectionApprovalDecisionResponse['results']
     | AgentCapabilityPolicy
     | AgentCapabilityPolicyOverview
+    | AgentProjectCapabilityPolicy
+    | AgentProjectCapabilityPolicy[]
     | OrganizationAgentIdentitySettings
     | ApiAiThreadFileResponse['results']
     | SharedSignInStatus
@@ -1621,6 +1631,7 @@ type ApiResults =
     | ApiRoadmapProjectResponse['results']
     | ApiRoadmapFollowProjectResponse['results']
     | ApiBillingPortalLinkResponse['results']
+    | ApiSecurityContactsResponse['results']
     | ChartHistory
     | ChartVersion
     | DashboardHistory
@@ -1735,6 +1746,7 @@ type ApiResults =
     | ApiChartAsCodeListResponse['results']
     | ApiSqlChartAsCodeListResponse['results']
     | ApiComposerChartAsCodeListResponse['results']
+    | ApiComposerChartParametersResponse['results']
     | ApiComposerChartAsCodeUpsertResponse['results']
     | ApiDashboardAsCodeListResponse['results']
     | ApiGoogleSheetsSyncAsCodeListResponse['results']
@@ -1748,6 +1760,7 @@ type ApiResults =
     | ApiExternalConnectionAsCodeUpsertResponse['results']
     | ApiLiveSourceContentUsageResponse['results']
     | ApiLiveSourceFieldsResponse['results']
+    | ApiLiveSourceRefreshResponse['results']
     | ApiLiveSourceAccessResponse['results']
     | ApiExplorePrefixCheckResponse['results']
     | ApiReattachableLiveSourcesResponse['results']

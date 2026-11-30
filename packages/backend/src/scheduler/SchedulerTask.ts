@@ -58,6 +58,7 @@ import {
     getShowSubtotalsFromChartConfig,
     getSourceSchedulerUuid,
     GoogleSheetsQuotaError,
+    GoogleSheetsSupersededError,
     GoogleSheetsTransientError,
     GsheetsNotificationPayload,
     isAppCreateScheduler,
@@ -125,14 +126,12 @@ import {
     ThresholdStatus,
     TimeZone,
     translateSlackError,
-    UnexpectedGoogleSheetsError,
     UnexpectedServerError,
     UploadGsheetFromRowsPayload,
     UploadGsheetPayload,
     UploadMetricGsheetPayload,
     ValidateProjectPayload,
     VizColumn,
-    WarehouseConnectionError,
     XlsxExportContent,
     type Account as AccountType,
     type AgentConnectionTaskEffect,
@@ -265,7 +264,10 @@ import {
     SchedulerClient,
     type SchedulerAiSummaryDelivery,
 } from './SchedulerClient';
-import { SchedulerDeliveryError } from './SchedulerDeliveryError';
+import {
+    getScheduledDeliveryDisableReason,
+    SchedulerDeliveryError,
+} from './SchedulerDeliveryError';
 
 // AI augmentation runner. Implemented by the EE SchedulerAiAugmentationService
 // and injected only by the commercial worker, so OSS deliveries skip it.
@@ -414,14 +416,42 @@ export const GSHEET_UPLOAD_MAX_ATTEMPTS =
 export const GSHEET_UPLOAD_QUOTA_BRIDGE_SCHEDULE_MS = [
     2000, 4000, 8000, 16000, 35000,
 ];
-// googleapis/gaxios only retries when a request opts in via `retry`/
-// `retryConfig` (see gaxios's getRetryConfig) — we never set either, so
-// nothing below us retries automatically; this bounded wait is genuinely
-// the only backoff a Google Sheets write gets. Caps how long a single
-// honored Retry-After can make us wait, so a large server-suggested delay
-// still hands off to the task's own retry/notify-and-disable path instead
-// of stalling the job.
+// googleapis-common turns gaxios retries on by default, so a GET or PUT
+// is retried up to 3 times on a 429 or 5xx. GoogleDriveClient turns that
+// off for sheet writes (`retry: false`) and retries each write request
+// with its own bounded backoff. This wraps the whole write once more. Caps
+// how long a single honored Retry-After can make us wait, so a large
+// server-suggested delay still hands off to the task's own
+// retry/notify-and-disable path instead of stalling the job.
 const GSHEET_UPLOAD_RETRY_AFTER_CEILING_MS = 30000;
+
+// A newer run of the same sync took over this tab and writes it. The other
+// tabs of this run still go on.
+export async function writeGsheetsTabUnlessSuperseded(
+    write: () => Promise<unknown>,
+    tabName: string,
+): Promise<void> {
+    try {
+        await write();
+    } catch (e) {
+        if (!(e instanceof GoogleSheetsSupersededError)) throw e;
+        Logger.info(`Skipped the Google Sheets tab "${tabName}": ${e.message}`);
+    }
+}
+
+// The metadata tab is written after the data is in. If it fails, the data
+// is still good: log a warning, do not fail or turn off the sync.
+export async function writeGsheetsMetadataAfterData(
+    write: () => Promise<unknown>,
+): Promise<void> {
+    try {
+        await write();
+    } catch (e) {
+        Logger.warn(
+            `Google Sheets data was written, but the metadata tab was not updated: ${getErrorMessage(e)}`,
+        );
+    }
+}
 
 export async function retryTransientGoogleSheetsWrite(
     write: () => Promise<void>,
@@ -529,10 +559,12 @@ export function captureKeyTabSuffix(captureKey: string): string {
     return createHash('sha256').update(captureKey).digest('hex').slice(0, 4);
 }
 
-// Sheets write cost of one app-delivered query in the app gsheets branch:
-// createNewTab (called once, inside appendCsvToSheet), clearTabName, and the
-// values.update.
-export const GSHEETS_WRITES_PER_APP_ITEM = 3;
+// Sheets write cost of one app-delivered query in the app gsheets branch
+// when its rows fit in one write request, all inside appendCsvToSheet: the
+// batchUpdate that adds the hidden staging tab, the values.update, the
+// batchUpdate that claims the tab, and the batchUpdate that swaps the data
+// into the tab. A dashboard chart costs one more write (createNewTab).
+export const GSHEETS_WRITES_PER_APP_ITEM = 4;
 // Google's Sheets API write-requests-per-user-per-minute quota is 60
 // (developers.google.com/sheets/api/limits) — stay a safety margin under it
 // so the fixed metadata-tab writes and any concurrent activity on the same
@@ -2853,6 +2885,7 @@ export default class SchedulerTask {
                     user,
                     schedulerUuid!,
                     false,
+                    'The Slack workspace is disconnected.',
                 );
                 return; // Do not cascade error
             }
@@ -4744,15 +4777,15 @@ export default class SchedulerTask {
 
         let deliveryUrl = `${this.lightdashConfig.siteUrl}/generalSettings/projectManagement/${notification.projectUuid}/scheduledDeliveries?tab=scheduled-deliveries&schedulerUuid=${schedulerUuid}`;
         try {
+            scheduler =
+                await this.schedulerService.schedulerModel.getSchedulerAndTargets(
+                    schedulerUuid,
+                );
             if (!this.googleDriveClient.isEnabled) {
                 throw new MissingConfigError(
                     'Unable to upload Google Sheet from scheduler, Google Drive is not enabled',
                 );
             }
-            scheduler =
-                await this.schedulerService.schedulerModel.getSchedulerAndTargets(
-                    schedulerUuid,
-                );
             const invalidateCache = scheduler.useCachedResults !== true;
 
             const {
@@ -4871,16 +4904,6 @@ export default class SchedulerTask {
                     'scheduler_uuid',
                     schedulerUuid,
                 );
-                await this.googleDriveClient.uploadMetadata(
-                    refreshToken,
-                    gdriveId,
-                    getHumanReadableCronExpression(
-                        scheduler.cron,
-                        scheduler.timezone || defaultSchedulerTimezone,
-                    ),
-                    undefined,
-                    reportUrl,
-                );
                 const pivotConfig = getPivotConfig(chart);
                 const filterSummaryRows = showFilters
                     ? buildGoogleSheetsFilterSummaryRows(
@@ -4937,6 +4960,21 @@ export default class SchedulerTask {
                         filterSummaryRows,
                     );
                 }
+                // Only after the data is in: a failed run must not show a
+                // new "Time of last sync".
+                const updateFrequency = getHumanReadableCronExpression(
+                    scheduler.cron,
+                    scheduler.timezone || defaultSchedulerTimezone,
+                );
+                await writeGsheetsMetadataAfterData(() =>
+                    this.googleDriveClient.uploadMetadata(
+                        refreshToken,
+                        gdriveId,
+                        updateFrequency,
+                        undefined,
+                        reportUrl,
+                    ),
+                );
             } else if (dashboardUuid) {
                 const dashboard = await this.dashboardService.getByIdOrSlug(
                     sessionUser,
@@ -4973,16 +5011,6 @@ export default class SchedulerTask {
                         };
                     },
                     {},
-                );
-
-                await this.googleDriveClient.uploadMetadata(
-                    refreshToken,
-                    gdriveId,
-                    getHumanReadableCronExpression(
-                        scheduler.cron,
-                        scheduler.timezone ?? defaultSchedulerTimezone,
-                    ),
-                    Object.values(chartNames),
                 );
 
                 Logger.debug(
@@ -5114,24 +5142,32 @@ export default class SchedulerTask {
                                 timezone: displayTimezone ?? undefined,
                             });
 
-                            await this.googleDriveClient.appendCsvToSheet(
-                                refreshToken,
-                                gdriveId,
-                                pivotedResults,
+                            await writeGsheetsTabUnlessSuperseded(
+                                () =>
+                                    this.googleDriveClient.appendCsvToSheet(
+                                        refreshToken,
+                                        gdriveId,
+                                        pivotedResults,
+                                        chartTabName,
+                                    ),
                                 chartTabName,
                             );
                         } else {
-                            await this.googleDriveClient.appendToSheet(
-                                refreshToken,
-                                gdriveId,
-                                rows,
-                                itemMap,
-                                showTableNames,
+                            await writeGsheetsTabUnlessSuperseded(
+                                () =>
+                                    this.googleDriveClient.appendToSheet(
+                                        refreshToken,
+                                        gdriveId,
+                                        rows,
+                                        itemMap,
+                                        showTableNames,
+                                        chartTabName,
+                                        chart.tableConfig.columnOrder,
+                                        customLabels,
+                                        getHiddenTableFields(chart.chartConfig),
+                                        displayTimezone ?? undefined,
+                                    ),
                                 chartTabName,
-                                chart.tableConfig.columnOrder,
-                                customLabels,
-                                getHiddenTableFields(chart.chartConfig),
-                                displayTimezone ?? undefined,
                             );
                         }
                     }, Promise.resolve())
@@ -5139,6 +5175,18 @@ export default class SchedulerTask {
                         Logger.debug('Error processing charts:', error);
                         throw error;
                     });
+                const updateFrequency = getHumanReadableCronExpression(
+                    scheduler.cron,
+                    scheduler.timezone ?? defaultSchedulerTimezone,
+                );
+                await writeGsheetsMetadataAfterData(() =>
+                    this.googleDriveClient.uploadMetadata(
+                        refreshToken,
+                        gdriveId,
+                        updateFrequency,
+                        Object.values(chartNames),
+                    ),
+                );
             } else if (scheduler.savedSqlUuid) {
                 const sqlChart =
                     await this.asyncQueryService.savedSqlModel.getByUuid(
@@ -5175,17 +5223,6 @@ export default class SchedulerTask {
                         this.schedulerPollingOptions,
                     );
 
-                await this.googleDriveClient.uploadMetadata(
-                    refreshToken,
-                    gdriveId,
-                    getHumanReadableCronExpression(
-                        scheduler.cron,
-                        scheduler.timezone || defaultSchedulerTimezone,
-                    ),
-                    undefined,
-                    deliveryUrl,
-                );
-
                 // Preserve numeric and boolean cell types for Sheets' RAW writes.
                 const columnNames = rows.length > 0 ? Object.keys(rows[0]) : [];
                 const headerRow = columnNames;
@@ -5210,6 +5247,19 @@ export default class SchedulerTask {
                     gdriveId,
                     csvData,
                     tabName,
+                );
+                const updateFrequency = getHumanReadableCronExpression(
+                    scheduler.cron,
+                    scheduler.timezone || defaultSchedulerTimezone,
+                );
+                await writeGsheetsMetadataAfterData(() =>
+                    this.googleDriveClient.uploadMetadata(
+                        refreshToken,
+                        gdriveId,
+                        updateFrequency,
+                        undefined,
+                        deliveryUrl,
+                    ),
                 );
             } else if (appUuid) {
                 const { url: appUrl, projectUuid: appProjectUuid } =
@@ -5333,9 +5383,9 @@ export default class SchedulerTask {
                 // Write-quota invariant (Sheets API: 60 write requests per
                 // user per minute — developers.google.com/sheets/api/limits).
                 // Each ready item costs GSHEETS_WRITES_PER_APP_ITEM (3)
-                // writes below: createNewTab (called once, inside
-                // appendCsvToSheet), clearTabName, and the values.update —
-                // plus a fixed 3 writes for this one-off metadata tab.
+                // writes below when it fits in one write request (see the
+                // constant) — plus a fixed 3 writes for this one-off
+                // metadata tab.
                 // writes(N) = 3N + 3 scales past the quota well within
                 // MAX_DELIVERY_QUERIES (50 -> 153 writes), so a manifest of
                 // any size up to that cap is proactively paced (below) to
@@ -5359,19 +5409,6 @@ export default class SchedulerTask {
                     scheduler.cron,
                     scheduler.timezone ?? defaultSchedulerTimezone,
                 );
-                await retryTransientGoogleSheetsWrite(
-                    () =>
-                        this.googleDriveClient.uploadMetadata(
-                            refreshToken,
-                            gdriveId,
-                            humanReadableCron,
-                            readyItemTabNames,
-                            deliveryUrl,
-                        ),
-                    undefined,
-                    GSHEET_UPLOAD_QUOTA_BRIDGE_SCHEDULE_MS,
-                );
-
                 Logger.debug(
                     `Uploading app with ${readyItems.length} queries to Google Sheets`,
                 );
@@ -5416,26 +5453,44 @@ export default class SchedulerTask {
                         // branch's chartTabName pattern) would just be a
                         // second identical write request against the quota
                         // budget above for no benefit.
-                        await retryTransientGoogleSheetsWrite(
+                        await writeGsheetsTabUnlessSuperseded(
                             () =>
-                                this.googleDriveClient.appendCsvToSheet(
-                                    refreshToken,
-                                    gdriveId,
-                                    [
-                                        ...filterSummaryRows,
-                                        columnNames,
-                                        ...dataRows,
-                                    ],
-                                    itemTabName,
+                                retryTransientGoogleSheetsWrite(
+                                    () =>
+                                        this.googleDriveClient.appendCsvToSheet(
+                                            refreshToken,
+                                            gdriveId,
+                                            [
+                                                ...filterSummaryRows,
+                                                columnNames,
+                                                ...dataRows,
+                                            ],
+                                            itemTabName,
+                                        ),
+                                    undefined,
+                                    GSHEET_UPLOAD_QUOTA_BRIDGE_SCHEDULE_MS,
                                 ),
-                            undefined,
-                            GSHEET_UPLOAD_QUOTA_BRIDGE_SCHEDULE_MS,
+                            itemTabName,
                         );
                     },
                 ).catch((error) => {
                     Logger.debug('Error processing app queries:', error);
                     throw error;
                 });
+                await writeGsheetsMetadataAfterData(() =>
+                    retryTransientGoogleSheetsWrite(
+                        () =>
+                            this.googleDriveClient.uploadMetadata(
+                                refreshToken,
+                                gdriveId,
+                                humanReadableCron,
+                                readyItemTabNames,
+                                deliveryUrl,
+                            ),
+                        undefined,
+                        GSHEET_UPLOAD_QUOTA_BRIDGE_SCHEDULE_MS,
+                    ),
+                );
             } else {
                 throw new UnexpectedServerError('Not implemented');
             }
@@ -5473,6 +5528,31 @@ export default class SchedulerTask {
                 },
             });
         } catch (e) {
+            if (e instanceof GoogleSheetsSupersededError) {
+                // A newer run of this sync writes the tab. This run did not
+                // complete, but it is not a failure: no retry, no email, and
+                // the sync stays on.
+                Logger.info(
+                    `Google Sheets sync ${schedulerUuid} job ${jobId} superseded: ${e.message}`,
+                );
+                await this.schedulerService.logSchedulerJob({
+                    task: SCHEDULER_TASKS.UPLOAD_GSHEETS,
+                    schedulerUuid,
+                    jobId,
+                    jobGroup: notification.jobGroup,
+                    scheduledTime,
+                    targetType: 'gsheets',
+                    status: SchedulerJobStatus.ERROR,
+                    details: {
+                        error: e.message,
+                        superseded: true,
+                        projectUuid: notification.projectUuid,
+                        organizationUuid: notification.organizationUuid,
+                        createdByUserUuid: notification.userUuid,
+                    },
+                });
+                return;
+            }
             this.analytics.track({
                 event: 'scheduler_notification_job.failed',
                 anonymousId: LightdashAnalytics.anonymousId,
@@ -5505,18 +5585,10 @@ export default class SchedulerTask {
                 },
             });
 
-            const shouldDisableSync =
-                e instanceof NotFoundError ||
-                e instanceof ForbiddenError ||
-                e instanceof MissingConfigError ||
-                e instanceof UnexpectedGoogleSheetsError ||
-                e instanceof WarehouseConnectionError;
-
             // Notify/disable is the worker's job (it knows the attempt count);
             // here we just report the failure with the context it needs.
             throw new SchedulerDeliveryError({
                 cause: e,
-                isNonRetryable: shouldDisableSync,
                 createdByUserUuid:
                     scheduler?.createdBy ?? notification.userUuid,
                 notification: {
@@ -5572,13 +5644,32 @@ export default class SchedulerTask {
     protected async disableGsheetsScheduler(
         schedulerUuid: string,
         createdByUserUuid: string,
+        disableReason: string,
+        context: Pick<
+            GsheetsNotificationPayload,
+            'organizationUuid' | 'projectUuid' | 'cronScheduledAt'
+        >,
     ): Promise<void> {
+        if (context.cronScheduledAt) {
+            await this.schedulerService.schedulerModel.pauseScheduledSheetsForError(
+                {
+                    schedulerUuid,
+                    ownerUuid: createdByUserUuid,
+                    projectUuid: context.projectUuid,
+                    organizationUuid: context.organizationUuid,
+                    scheduledTime: new Date(context.cronScheduledAt),
+                    reason: disableReason,
+                },
+            );
+            return;
+        }
         const sessionUser =
             await this.userService.getSessionByUserUuid(createdByUserUuid);
         await this.schedulerService.setSchedulerEnabled(
             sessionUser,
             schedulerUuid,
             false,
+            disableReason,
         );
     }
 
@@ -5741,6 +5832,7 @@ export default class SchedulerTask {
                     schedulerOwner,
                     schedulerUuid,
                     false,
+                    'The delivery has no recipients or destinations.',
                 );
             }
 
@@ -6147,6 +6239,9 @@ export default class SchedulerTask {
                     traceProperties,
                     perChannelPages,
                     aiSummaryDelivery,
+                    !isInlineScheduler
+                        ? schedulerPayload.cronScheduledAt
+                        : undefined,
                 );
 
             // The notification jobs are now queued: nothing below may
@@ -6183,18 +6278,58 @@ export default class SchedulerTask {
                 // appended to the page above.
                 const partialFailures = page?.failures ?? [];
 
+                // Recipients are still told which charts failed, but a run
+                // that delivered no content is a failed run, not a partial one.
+                const countFailedCharts = (
+                    channelPage: NotificationPayloadBase['page'],
+                ) =>
+                    (channelPage.failures ?? []).filter(
+                        (failure) =>
+                            failure.type ===
+                                PartialFailureType.DASHBOARD_CHART ||
+                            failure.type ===
+                                PartialFailureType.DASHBOARD_SQL_CHART ||
+                            failure.type ===
+                                PartialFailureType.DASHBOARD_COMPOSER_CHART,
+                    ).length;
+                // Channels with different link expirations export separately,
+                // so one can deliver files while another delivers none.
+                const exportedPages = [
+                    ...new Set(
+                        [page, ...Object.values(perChannelPages ?? {})].filter(
+                            (channelPage) => channelPage !== undefined,
+                        ),
+                    ),
+                ];
+                const nothingDelivered =
+                    exportedPages.length > 0 &&
+                    exportedPages.every(
+                        (channelPage) =>
+                            countFailedCharts(channelPage) > 0 &&
+                            channelPage.csvUrls?.length === 0,
+                    );
+                const failedChartCount = page ? countFailedCharts(page) : 0;
+
                 await this.schedulerService.logSchedulerJob({
                     task: SCHEDULER_TASKS.HANDLE_SCHEDULED_DELIVERY,
                     schedulerUuid,
                     jobId,
                     jobGroup: jobId,
                     scheduledTime,
-                    status: SchedulerJobStatus.COMPLETED,
+                    status: nothingDelivered
+                        ? SchedulerJobStatus.ERROR
+                        : SchedulerJobStatus.COMPLETED,
                     details: {
                         projectUuid: schedulerPayload.projectUuid,
                         organizationUuid: schedulerPayload.organizationUuid,
                         createdByUserUuid: schedulerPayload.userUuid,
                         ...(partialFailures.length > 0 && { partialFailures }),
+                        ...(nothingDelivered && {
+                            error:
+                                failedChartCount === 1
+                                    ? 'The only chart in this delivery failed'
+                                    : `All ${failedChartCount} charts in this delivery failed`,
+                        }),
                     },
                 });
 
@@ -6278,13 +6413,18 @@ export default class SchedulerTask {
                 },
             });
 
-            // Send failure notification email to scheduler creator
+            const disableReason = getScheduledDeliveryDisableReason(e);
+            const pausesSheets =
+                !!schedulerUuid &&
+                scheduler.format === SchedulerFormat.GSHEETS &&
+                disableReason !== null;
+            // The Sheets pause queues the owner notification in the same transaction.
             try {
                 const user =
                     await this.userService.getSessionByUserUuid(
                         schedulerOwnerUuid,
                     );
-                if (user.email) {
+                if (!pausesSheets && user.email) {
                     const schedulerUrl =
                         scheduler.savedChartUuid || scheduler.dashboardUuid
                             ? appendUuidQueryParam(
@@ -6431,14 +6571,23 @@ export default class SchedulerTask {
                 return; // Do not cascade error
             }
 
-            if (
-                e instanceof FieldReferenceError ||
-                e instanceof WarehouseConnectionError ||
-                e instanceof ParameterError
-            ) {
-                // This captures both the error from thresholdAlert and metricQuery
-                // WarehouseConnectionError indicates misconfigured credentials (wrong password, unreachable host, etc.)
-                // ParameterError indicates invalid configuration (e.g., selected tabs no longer exist)
+            if (pausesSheets && schedulerUuid && disableReason !== null) {
+                await this.disableGsheetsScheduler(
+                    schedulerUuid,
+                    schedulerOwnerUuid,
+                    disableReason,
+                    {
+                        projectUuid: schedulerPayload.projectUuid,
+                        organizationUuid: schedulerPayload.organizationUuid,
+                        cronScheduledAt: !isInlineScheduler
+                            ? schedulerPayload.cronScheduledAt
+                            : undefined,
+                    },
+                );
+                return;
+            }
+
+            if (disableReason !== null) {
                 Logger.warn(
                     `Disabling scheduler with non-retryable error: ${e}`,
                 );
@@ -6450,6 +6599,7 @@ export default class SchedulerTask {
                     user,
                     schedulerUuid!,
                     false,
+                    disableReason,
                 );
                 return; // Do not cascade error
             }
@@ -6720,7 +6870,7 @@ export default class SchedulerTask {
             {
                 filename: args.workbookNameBase,
                 path: workbookResult.url,
-                localPath: workbookResult.url,
+                localPath: workbookResult.s3FileUrl,
                 truncated: false,
             },
         ];
@@ -6756,6 +6906,7 @@ export default class SchedulerTask {
 
         const workbookPath = `/tmp/${nanoid()}.xlsx`;
         let workbookFileName: string;
+        let s3FileUrl: string;
         let workbookResult: Awaited<
             ReturnType<typeof WorkbookExportHelper.createWorkbookFile>
         >;
@@ -6784,7 +6935,7 @@ export default class SchedulerTask {
                 workbookNameBase,
             )}-${new Date().toISOString().replace(/[:.]/g, '-')}.xlsx`;
 
-            await this.fileStorageClient.uploadExcel(
+            s3FileUrl = await this.fileStorageClient.uploadExcel(
                 fsSync.createReadStream(workbookPath),
                 workbookFileName,
                 `${workbookNameBase}.xlsx`,
@@ -6804,6 +6955,7 @@ export default class SchedulerTask {
                 expirationSeconds: expirationSecondsOverride,
                 source: 'scheduler',
             }),
+            s3FileUrl,
             numFileFailures: workbookResult.failedFileCount,
         };
     }

@@ -44,7 +44,6 @@ import { validateUserName } from './utils/userName';
 import type { PivotValuesColumn } from './visualizations/types';
 
 dayjs.extend(utc);
-export * from './authorization/agentCapabilityScopes';
 export { getPermissionsFromAbilityRules } from './authorization/abilityPermissions';
 export * from './authorization/buildAccountHelpers';
 export { collapseAbilityRules } from './authorization/collapseAbilityRules';
@@ -60,6 +59,7 @@ export {
 } from './authorization/index';
 export * from './authorization/jwtAbility';
 export * from './authorization/embedPermissions';
+export * from './authorization/deployRefusal';
 export { getOrganizationMemberRolePermissions } from './authorization/organizationMemberAbility';
 export { projectMemberAbilities } from './authorization/projectMemberAbility';
 export * from './authorization/parseAccount';
@@ -145,10 +145,12 @@ export * from './types/api/spotlight';
 export * from './types/api/success';
 export * from './types/api/uuid';
 export * from './types/apiSourceExplore';
+export * from './types/liveResultNotices';
 export * from './types/liveSourceErrors';
 export * from './types/auth';
 export * from './types/bigQuerySSO';
 export * from './types/billing';
+export * from './types/securityContacts';
 export * from './types/catalog';
 export * from './types/coder';
 export * from './types/comments';
@@ -318,6 +320,7 @@ export type {
     DatabricksCredentials,
     DbtAzureDevOpsProjectConfig,
     DbtBitBucketProjectConfig,
+    DbtBitBucketProjectConfigWithOptionalSecrets,
     DbtCloudIDEProjectConfig,
     DbtGithubProjectConfig,
     DbtGitlabProjectConfig,
@@ -327,6 +330,7 @@ export type {
     DbtProjectCompilerBase,
     DbtProjectConfig,
     DbtProjectConfigBase,
+    DbtProjectConfigWithOptionalSecrets,
     DbtProjectEnvironmentVariable,
     DbtVersionOption,
     DuckdbCredentials,

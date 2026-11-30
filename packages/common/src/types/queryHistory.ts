@@ -6,6 +6,7 @@ import type { QueryExecutionContext, QuerySurface } from './analytics';
 import type { ExecuteAsyncQueryRequestParams } from './api/paginatedQuery';
 import type { AuthType } from './auth';
 import type { ItemsMap } from './field';
+import type { LiveResultNotice } from './liveResultNotices';
 import type { MetricQuery } from './metricQuery';
 import type { ParametersValuesMap } from './parameters';
 import type { WarehouseTypes } from './projects';
@@ -195,6 +196,8 @@ export type QueryHistory = {
     preAggregateExecution: PreAggregateExecutionEngine | null; // engine for preAggregateCompiledSql
     preAggregateFallbackReason: PreAggregateFallbackReason | null; // non-null ⇒ matched but served from source warehouse
     processingStartedAt: Date | null; // when the NATS worker picked up the job
+    /** What a live data source result leaves out; null for other queries. */
+    liveResultNotices?: LiveResultNotice[] | null;
 };
 
 /**
@@ -235,9 +238,9 @@ export type DuckdbExecutionSpec = {
     refusal: { kind: 'row_cap' } | null;
 };
 
-/** Dashboard and tile are where the chart was shown, for tracing only. */
+/** Dashboard and tile are where the chart was shown, for tracing only; null when run outside a dashboard. */
 export type ComposerChartRunSource = {
     composerChartUuid: string;
-    dashboardUuid: string;
-    tileUuid: string;
+    dashboardUuid: string | null;
+    tileUuid: string | null;
 };

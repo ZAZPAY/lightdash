@@ -305,7 +305,7 @@ const loadDashboardRoute = async () => {
 const DASHBOARD_VIEW_ROUTES: RouteObject[] = [
     {
         path: 'dashboards/:dashboardUuid',
-        handle: { navBarFixed: false },
+        handle: { navBarFixed: false, hideAILauncherInEditMode: true },
         children: [
             {
                 path: ':mode?',
@@ -522,6 +522,15 @@ const PROJECT_LAYOUT_ROUTES: RouteObject[] = [
     ...SQL_RUNNER_ROUTES,
     ...CHART_ROUTES,
     ...DASHBOARD_LIST_ROUTES,
+    {
+        path: 'composer-charts/:composerChartUuidOrSlug',
+        lazy: async () => ({
+            Component: await loadLazyRouteDefault(
+                './pages/ComposerChart',
+                () => import('./pages/ComposerChart'),
+            ),
+        }),
+    },
     {
         path: 'documents',
         lazy: async () => ({

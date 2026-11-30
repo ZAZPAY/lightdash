@@ -118,6 +118,7 @@ export interface LightdashSessionUser extends AccountUser {
     firstName: string;
     lastName: string;
     role?: OrganizationMemberRole;
+    roleUuid?: string;
     isTrackingAnonymized: boolean;
     isMarketingOptedIn: boolean;
     isSetupComplete: boolean;
@@ -175,6 +176,14 @@ export interface SessionUser extends LightdashUserWithAbilityRules {
     serviceAccount?: {
         uuid: string;
         description?: string;
+    };
+    /**
+     * Set only when the request was authenticated with a personal access
+     * token. Carries the token flags for code paths that receive
+     * `SessionUser` rather than `Account`.
+     */
+    personalAccessToken?: {
+        cliOAuthPatCompat: boolean;
     };
 }
 

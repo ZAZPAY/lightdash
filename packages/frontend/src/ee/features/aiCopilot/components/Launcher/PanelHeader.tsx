@@ -10,10 +10,11 @@ import {
 import {
     IconCheck,
     IconChevronDown,
-    IconWindowMaximize,
+    IconLayoutSidebarRightFilled,
     IconMinus,
+    IconWindowMaximize,
 } from '@tabler/icons-react';
-import { type FC } from 'react';
+import { useContext, type FC } from 'react';
 import { useNavigate } from 'react-router';
 import { LightdashUserAvatar } from '../../../../../components/Avatar';
 import MantineIcon from '../../../../../components/common/MantineIcon';
@@ -23,14 +24,17 @@ import {
     useAiAgentStoreDispatch,
     useAiAgentStoreSelector,
 } from '../../store/hooks';
+import { pinnedEntriesToPendingContext } from '../PinnedContextChips/pinnableContext';
 import styles from './AiAgentsLauncher.module.css';
 import {
     getConcreteLauncherAgent,
     isLauncherAutoAgent,
     LAUNCHER_AUTO_AGENT,
 } from './launcherAgentSelection';
+import { LauncherDockedContext } from './LauncherDockedContext';
 import { launcherSession } from './launcherSession';
 import { buildNewThreadUrl } from './newThreadUrl';
+import { PanelThreadTabs } from './PanelThreadTabs';
 
 type Props = {
     projectUuid: string;
@@ -53,8 +57,12 @@ export const PanelHeader: FC<Props> = ({
 }) => {
     const dispatch = useAiAgentStoreDispatch();
     const navigate = useNavigate();
+    const isDocked = useContext(LauncherDockedContext);
     const pendingContext = useAiAgentStoreSelector(
         (state) => state.aiAgentLauncher.pendingContext,
+    );
+    const pinned = useAiAgentStoreSelector(
+        (state) => state.aiAgentLauncher.pinnedContext,
     );
     const { data: aiRouterConfig } = useAiRouterConfig();
     const isAuto = isLauncherAutoAgent(agent);
@@ -85,13 +93,18 @@ export const PanelHeader: FC<Props> = ({
             if (isAuto) return;
             target = `/projects/${projectUuid}/ai-agents/${agent.uuid}/threads/${threadId}`;
         } else {
-            target = buildNewThreadUrl({ projectUuid, agent, pendingContext });
+            target = buildNewThreadUrl({
+                projectUuid,
+                agent,
+                pendingContext:
+                    pendingContext ?? pinnedEntriesToPendingContext(pinned),
+            });
         }
         dispatch(closePanel());
         void navigate(target);
     };
 
-    return (
+    const header = (
         <div className={styles.panelHeader}>
             <Group gap="xs" wrap="nowrap" className={styles.flexFillNoMin}>
                 {canSwitchAgent ? (
@@ -230,9 +243,27 @@ export const PanelHeader: FC<Props> = ({
                     onClick={handleClose}
                     aria-label="Close panel"
                 >
-                    <MantineIcon icon={IconMinus} size={16} />
+                    <MantineIcon
+                        icon={
+                            isDocked ? IconLayoutSidebarRightFilled : IconMinus
+                        }
+                        size={16}
+                    />
                 </ActionIcon>
             </Group>
         </div>
+    );
+
+    if (!isDocked) return header;
+
+    return (
+        <>
+            {header}
+            <PanelThreadTabs
+                projectUuid={projectUuid}
+                agent={agent}
+                agents={agents}
+            />
+        </>
     );
 };

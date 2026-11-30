@@ -4,7 +4,6 @@ import {
     AiAccessRefusalReason,
     AiAccessRefusedError,
     ForbiddenError,
-    OrganizationMemberRole,
     type AgentCapabilityPolicy,
     type McpProjectAccess,
 } from '@lightdash/common';
@@ -69,7 +68,6 @@ const setup = (
     };
     const account = accounts[authentication]();
     const policy: AgentCapabilityPolicy = {
-        mode: 'managed',
         version: 1,
         allowedCapabilities: [...restrictedCapabilities],
         allowedGroupUuids: null,
@@ -78,7 +76,6 @@ const setup = (
         resolveResourceProjectUuid: vi.fn().mockResolvedValue(null),
         groupsModel: { findUserInGroups: vi.fn().mockResolvedValue([]) },
         areGroupsAvailable: vi.fn().mockResolvedValue(true),
-        isCustomRolesLicensed: () => false,
         featureFlagModel: { get: vi.fn().mockResolvedValue({ enabled: true }) },
         agentCapabilityPolicyModel: {
             get: vi.fn().mockResolvedValue(policy),
@@ -91,12 +88,9 @@ const setup = (
                         : policy.allowedGroupUuids.length > 0,
             })),
             save: vi.fn(),
-        },
-        userModel: {
-            getAgentRoleAssignments: vi.fn().mockResolvedValue({
-                systemRoles: [OrganizationMemberRole.DEVELOPER],
-                customRoles: [],
-            }),
+            getProjectPolicies: vi.fn().mockResolvedValue([]),
+            saveProjectPolicy: vi.fn(),
+            deleteProjectPolicy: vi.fn(),
         },
         projectModel: {
             getSummary: vi
@@ -260,7 +254,7 @@ describe.each(['oauth', 'session'] as const)(
             expect(handler).toHaveBeenCalledOnce();
         });
 
-        test.each(['off', 'legacy'] as const)(
+        test.each(['off', 'unrestricted'] as const)(
             '%s keeps SQL and writes unchanged',
             async (mode) => {
                 const {
@@ -275,15 +269,12 @@ describe.each(['oauth', 'session'] as const)(
                     deps.featureFlagModel.get.mockResolvedValue({
                         enabled: false,
                     });
-                else policy.mode = 'legacy';
+                else policy.allowedCapabilities = null;
                 await call('run_sql');
                 await call('create_content');
                 expect(handler).toHaveBeenCalledTimes(2);
                 expect(getContext).not.toHaveBeenCalled();
                 expect(assertOperationWithRequest).not.toHaveBeenCalled();
-                expect(
-                    deps.userModel.getAgentRoleAssignments,
-                ).not.toHaveBeenCalled();
                 expect(deps.agentActionLogModel.insert).not.toHaveBeenCalled();
             },
         );
@@ -361,7 +352,7 @@ test('missing permission dependency fails closed', async () => {
     expect(handler).not.toHaveBeenCalled();
 });
 
-test('managed unknown tool refuses before dispatch', async () => {
+test('restricted unknown tool refuses before dispatch', async () => {
     const { call, handler } = setup();
     expect(await call('unknown_tool')).toMatchObject({
         isError: true,
@@ -372,13 +363,13 @@ test('managed unknown tool refuses before dispatch', async () => {
     expect(handler).not.toHaveBeenCalled();
 });
 
-test.each(['off', 'legacy'] as const)(
+test.each(['off', 'unrestricted'] as const)(
     '%s skips project lookup failures and pin validation',
     async (mode) => {
         const { call, getContext, extra, deps, policy, handler } = setup();
         if (mode === 'off')
             deps.featureFlagModel.get.mockResolvedValue({ enabled: false });
-        else policy.mode = 'legacy';
+        else policy.allowedCapabilities = null;
         getContext.mockRejectedValue(new Error('context unavailable'));
         await call('get_lightdash_version');
         extra.authInfo.extra.headerProjectUuid = 'pinned-project';
@@ -655,15 +646,15 @@ describe('MCP resource protocol permissions', () => {
         }
     });
 
-    test.each(['off', 'legacy'] as const)(
+    test.each(['off', 'unrestricted'] as const)(
         '%s preserves resource responses',
         async (mode) => {
             const { client, deps, policy, assertOperationWithRequest } =
                 await setupResourceProtocol();
-            if (mode === 'off')
+            if (mode === 'off') {
                 deps.featureFlagModel.get.mockResolvedValue({ enabled: false });
-            else policy.mode = 'legacy';
-            policy.allowedCapabilities = [];
+                policy.allowedCapabilities = [];
+            } else policy.allowedCapabilities = null;
             try {
                 await Promise.all(
                     resourceUris.map(async (uri) => {
@@ -822,10 +813,10 @@ test('keeps the existing connect URL instructions unchanged', async () => {
     expect(result.structuredContent.refusal).toEqual(error.refusal);
 });
 
-describe('bound MCP grant in legacy mode', () => {
+describe('bound MCP grant in unrestricted mode', () => {
     const bound = () => {
         const fixture = setup();
-        fixture.policy.mode = 'legacy';
+        fixture.policy.allowedCapabilities = null;
         const grant = grantFixture();
         const auth = fixture.extra.authInfo.extra.account.authentication;
         if (auth.type !== 'oauth') throw new Error('Expected OAuth');
@@ -837,7 +828,7 @@ describe('bound MCP grant in legacy mode', () => {
         return fixture;
     };
     test.each(['run_sql', 'create_content', 'unknown_tool'])(
-        'denies %s before unmanaged return',
+        'denies %s before unrestricted return',
         async (name) => {
             const { service, extra, handler } = bound();
             await expect(
@@ -864,10 +855,10 @@ describe('bound MCP grant in legacy mode', () => {
 });
 
 test.each([true, false])(
-    'legacy group restriction checks MCP tools (member %s)',
+    'unrestricted group restriction checks MCP tools (member %s)',
     async (member) => {
         const { policy, deps, call, handler, getContext } = setup();
-        policy.mode = 'legacy';
+        policy.allowedCapabilities = null;
         policy.allowedGroupUuids = ['group'];
         deps.groupsModel.findUserInGroups.mockResolvedValue(
             member ? [{ groupUuid: 'group' }] : [],
@@ -891,10 +882,10 @@ test.each([true, false])(
 );
 
 test.each([true, false])(
-    'legacy group restriction checks MCP resources (member %s)',
+    'unrestricted group restriction checks MCP resources (member %s)',
     async (member) => {
         const { client, policy, deps } = await setupResourceProtocol();
-        policy.mode = 'legacy';
+        policy.allowedCapabilities = null;
         policy.allowedGroupUuids = ['group'];
         deps.groupsModel.findUserInGroups.mockResolvedValue(
             member ? [{ groupUuid: 'group' }] : [],
@@ -925,10 +916,10 @@ test.each([true, false])(
 );
 
 test.each(['pat', 'service-account'] as const)(
-    'legacy restriction keeps the %s MCP exemption',
+    'unrestricted restriction keeps the %s MCP exemption',
     async (authentication) => {
         const { call, handler, policy, deps } = setup(authentication);
-        policy.mode = 'legacy';
+        policy.allowedCapabilities = null;
         policy.allowedGroupUuids = [];
         await call('run_sql');
         expect(handler).toHaveBeenCalledOnce();
@@ -976,7 +967,7 @@ test.each([
     {
         name: 'flag off',
         enabled: false,
-        mode: 'managed',
+        mode: 'restricted',
         groups: ['live'],
         live: true,
         member: true,
@@ -985,9 +976,9 @@ test.each([
         refused: false,
     },
     {
-        name: 'managed null',
+        name: 'restricted null',
         enabled: true,
-        mode: 'managed',
+        mode: 'restricted',
         groups: null,
         live: false,
         member: true,
@@ -996,9 +987,9 @@ test.each([
         refused: false,
     },
     {
-        name: 'legacy deleted',
+        name: 'unrestricted deleted',
         enabled: true,
-        mode: 'legacy',
+        mode: 'unrestricted',
         groups: ['deleted'],
         live: false,
         member: false,
@@ -1007,9 +998,9 @@ test.each([
         refused: true,
     },
     {
-        name: 'legacy empty',
+        name: 'unrestricted empty',
         enabled: true,
-        mode: 'legacy',
+        mode: 'unrestricted',
         groups: [],
         live: false,
         member: false,
@@ -1018,9 +1009,9 @@ test.each([
         refused: true,
     },
     {
-        name: 'legacy non-member',
+        name: 'unrestricted non-member',
         enabled: true,
-        mode: 'legacy',
+        mode: 'unrestricted',
         groups: ['live'],
         live: true,
         member: false,
@@ -1035,7 +1026,11 @@ test.each([
         admissionTracker,
         fromSession(defaultSessionUser),
     );
-    sql.state.policy.mode = profile.mode;
+    sql.state.policy.allowedCapabilities =
+        profile.mode === 'unrestricted'
+            ? null
+            : (sql.state.policy.allowedCapabilities ??
+              Object.values(AgentCapability));
     sql.state.policy.allowedGroupUuids =
         profile.groups === null ? null : [...profile.groups];
     sql.state.existingGroups = profile.live ? ['live'] : [];

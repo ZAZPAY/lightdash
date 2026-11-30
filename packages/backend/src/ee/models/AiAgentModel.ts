@@ -71,6 +71,7 @@ import {
     assertUnreachable,
     ChartKind,
     COMPOSER_QUERY_TOOL_NAMES,
+    ComposerChartOwner,
     CreateLlmAssessment,
     CreateSlackPrompt,
     CreateSlackThread,
@@ -774,10 +775,13 @@ export class AiAgentModel {
         organizationUuid,
         agentUuid,
         projectUuid,
+        agentKind,
     }: {
         organizationUuid: string;
         agentUuid: string;
         projectUuid?: string;
+        /** Which agents the lookup may find: one a person made, unless the caller already knows the thread it serves. */
+        agentKind?: DbAiAgent['agent_kind'] | 'any';
     }): Promise<AiAgentSummary> {
         const integrations = this.database
             .from(AiAgentIntegrationTableName)
@@ -838,6 +842,7 @@ export class AiAgentModel {
                 organizationUuid: `${AiAgentTableName}.organization_uuid`,
                 projectUuid: `${AiAgentTableName}.project_uuid`,
                 name: `${AiAgentTableName}.name`,
+                kind: `${AiAgentTableName}.agent_kind`,
                 description: `${AiAgentTableName}.description`,
                 tags: `${AiAgentTableName}.tags`,
                 integrations: this.database.raw(`
@@ -920,6 +925,10 @@ export class AiAgentModel {
         if (projectUuid) {
             void query.where(`${AiAgentTableName}.project_uuid`, projectUuid);
         }
+        const kind = agentKind ?? 'user';
+        if (kind !== 'any') {
+            void query.where(`${AiAgentTableName}.agent_kind`, kind);
+        }
 
         const agent = await query;
 
@@ -1001,6 +1010,7 @@ export class AiAgentModel {
                 organizationUuid: `${AiAgentTableName}.organization_uuid`,
                 projectUuid: `${AiAgentTableName}.project_uuid`,
                 name: `${AiAgentTableName}.name`,
+                kind: `${AiAgentTableName}.agent_kind`,
                 description: `${AiAgentTableName}.description`,
                 tags: `${AiAgentTableName}.tags`,
                 integrations: this.database.raw(`
@@ -1080,6 +1090,7 @@ export class AiAgentModel {
             // TODO: drop with the is_system column once no release that writes
             // system agents (<= 3.60) can still be running during an upgrade.
             .where(`${AiAgentTableName}.is_system`, false)
+            .where(`${AiAgentTableName}.agent_kind`, 'user')
             .groupBy(`${AiAgentTableName}.ai_agent_uuid`);
 
         if (filter?.projectType) {
@@ -1181,6 +1192,7 @@ export class AiAgentModel {
             .where(`${AiAgentTableName}.organization_uuid`, organizationUuid)
             .where(`${AiAgentTableName}.project_uuid`, projectUuid)
             .where(`${AiAgentTableName}.is_system`, false)
+            .where(`${AiAgentTableName}.agent_kind`, 'user')
             .orderBy(`${AiAgentTableName}.slug`, 'asc');
 
         if ((slugs?.length ?? 0) > 0 || (agentUuids?.length ?? 0) > 0) {
@@ -2489,6 +2501,7 @@ export class AiAgentModel {
             organizationUuid: string;
             slug?: string;
             imageUrl?: string | null;
+            agentKind?: DbAiAgent['agent_kind'];
         },
     ): Promise<AiAgent> {
         return this.database.transaction(async (trx) => {
@@ -2529,6 +2542,7 @@ export class AiAgentModel {
                         args.providerCredentialUuid ?? null,
                     version: args.version,
                     thread_retention_hours: args.threadRetentionHours ?? null,
+                    agent_kind: args.agentKind ?? 'user',
                 })
                 .returning('*');
 
@@ -2621,6 +2635,7 @@ export class AiAgentModel {
             return {
                 uuid: agent.ai_agent_uuid,
                 name: agent.name,
+                kind: agent.agent_kind,
                 description: agent.description,
                 projectUuid: agent.project_uuid,
                 organizationUuid: agent.organization_uuid,
@@ -2649,6 +2664,65 @@ export class AiAgentModel {
                 version: agent.version,
                 threadRetentionHours: agent.thread_retention_hours,
             };
+        });
+    }
+
+    /** The project's built-in Semantic Studio agent, created on first use; a partial unique index keeps it to one. */
+    async getOrCreateSemanticStudioAgent({
+        organizationUuid,
+        projectUuid,
+    }: {
+        organizationUuid: string;
+        projectUuid: string;
+    }): Promise<AiAgentSummary> {
+        const findUuid = async (): Promise<string | null> =>
+            (
+                await this.database(AiAgentTableName)
+                    .select('ai_agent_uuid')
+                    .where('organization_uuid', organizationUuid)
+                    .where('project_uuid', projectUuid)
+                    .where('agent_kind', 'semantic_studio')
+                    .first()
+            )?.ai_agent_uuid ?? null;
+        const create = async (): Promise<string> => {
+            try {
+                const { uuid } = await this.createAgent({
+                    name: 'Semantic Studio',
+                    description: null,
+                    projectUuid,
+                    organizationUuid,
+                    tags: null,
+                    integrations: [],
+                    instruction: null,
+                    groupAccess: [],
+                    userAccess: [],
+                    spaceAccess: [],
+                    enableDataAccess: true,
+                    enableSelfImprovement: false,
+                    enableContentTools: false,
+                    enableUserContext: true,
+                    enableSqlMode: true,
+                    modelConfig: null,
+                    version: 2,
+                    mcpServerUuids: [],
+                    agentKind: 'semantic_studio',
+                });
+                return uuid;
+            } catch (error) {
+                // A concurrent first request won the race, on this agent's index or its slug; use its agent.
+                const winner = isUniqueConstraintViolation(error)
+                    ? await findUuid()
+                    : null;
+                if (winner) return winner;
+                throw error;
+            }
+        };
+
+        const agentUuid = (await findUuid()) ?? (await create());
+        return this.getAgent({
+            organizationUuid,
+            agentUuid,
+            agentKind: 'semantic_studio',
         });
     }
 
@@ -2940,6 +3014,7 @@ export class AiAgentModel {
             return {
                 uuid: agent.ai_agent_uuid,
                 name: agent.name,
+                kind: agent.agent_kind,
                 description: agent.description,
                 projectUuid: agent.project_uuid,
                 organizationUuid: agent.organization_uuid,
@@ -7909,17 +7984,32 @@ export class AiAgentModel {
             .filter((r) => r.entity_type === 'composer_chart')
             .map((r) => r.entity_uuid)
             .filter((u): u is string => u !== null);
-        const composerChartSlugByUuid = new Map(
+        const composerChartDataByUuid = new Map(
             (composerChartUuids.length === 0
                 ? []
                 : await this.database(ComposerChartsTableName)
                       .whereIn('composer_chart_uuid', composerChartUuids)
                       .whereNull('deleted_at')
-                      .select<{ composer_chart_uuid: string; slug: string }[]>(
-                          'composer_chart_uuid',
-                          'slug',
-                      )
-            ).map((r) => [r.composer_chart_uuid, r.slug] as const),
+                      .select<
+                          {
+                              composer_chart_uuid: string;
+                              slug: string;
+                              dashboard_uuid: string | null;
+                          }[]
+                      >('composer_chart_uuid', 'slug', 'dashboard_uuid')
+            ).map(
+                (r) =>
+                    [
+                        r.composer_chart_uuid,
+                        {
+                            slug: r.slug,
+                            ownerType:
+                                r.dashboard_uuid === null
+                                    ? ('space' as const)
+                                    : ('dashboard' as const),
+                        },
+                    ] as const,
+            ),
         );
 
         // review_finding / proposed_change pins resolve live finding data,
@@ -8081,7 +8171,7 @@ export class AiAgentModel {
                     dashboardSlugByUuid,
                     documentSlugByUuid,
                     sqlChartSlugByUuid,
-                    composerChartSlugByUuid,
+                    composerChartDataByUuid,
                     reviewItem,
                     projectNameByUuid,
                     appDataByUuid,
@@ -8130,7 +8220,10 @@ export class AiAgentModel {
         dashboardSlugByUuid: Map<string, string>,
         documentSlugByUuid: Map<string, string>,
         sqlChartSlugByUuid: Map<string, string>,
-        composerChartSlugByUuid: Map<string, string>,
+        composerChartDataByUuid: Map<
+            string,
+            { slug: string; ownerType: ComposerChartOwner['type'] }
+        >,
         reviewItem: AiAgentReviewItemSummary | null,
         projectNameByUuid: Map<string, string>,
         appDataByUuid: Map<
@@ -8180,11 +8273,14 @@ export class AiAgentModel {
             }
             case 'composer_chart': {
                 const entityUuid = requireEntityUuid();
+                const composerChartData =
+                    composerChartDataByUuid.get(entityUuid);
                 return {
                     type: 'composer_chart',
                     composerChartUuid: entityUuid,
-                    composerChartSlug:
-                        composerChartSlugByUuid.get(entityUuid) ?? null,
+                    composerChartSlug: composerChartData?.slug ?? null,
+                    composerChartOwnerType:
+                        composerChartData?.ownerType ?? null,
                     pinnedVersionUuid: row.pinned_version_uuid,
                     displayName: row.display_name,
                 };
@@ -9584,6 +9680,7 @@ export class AiAgentModel {
                 savedDashboardUuid: version.saved_dashboard_uuid,
                 savedComposerChartUuid: null,
                 savedComposerChartDashboardUuid: null,
+                savedComposerChartSlug: null,
                 createdAt: artifact.created_at,
                 versionNumber: version.version_number,
                 versionUuid: version.ai_artifact_version_uuid,
@@ -9670,6 +9767,7 @@ export class AiAgentModel {
                 savedDashboardUuid: version.saved_dashboard_uuid,
                 savedComposerChartUuid: null,
                 savedComposerChartDashboardUuid: null,
+                savedComposerChartSlug: null,
                 createdAt: artifact.created_at,
                 versionNumber: version.version_number,
                 versionUuid: version.ai_artifact_version_uuid,
@@ -9750,6 +9848,7 @@ export class AiAgentModel {
                 savedDashboardUuid: `${AiArtifactVersionsTableName}.saved_dashboard_uuid`,
                 savedComposerChartUuid: `${ComposerChartsTableName}.composer_chart_uuid`,
                 savedComposerChartDashboardUuid: `${ComposerChartsTableName}.dashboard_uuid`,
+                savedComposerChartSlug: `${ComposerChartsTableName}.slug`,
                 createdAt: `${AiArtifactsTableName}.created_at`,
                 versionNumber: `${AiArtifactVersionsTableName}.version_number`,
                 versionUuid: `${AiArtifactVersionsTableName}.ai_artifact_version_uuid`,
@@ -9821,6 +9920,7 @@ export class AiAgentModel {
                 savedDashboardUuid: `${AiArtifactVersionsTableName}.saved_dashboard_uuid`,
                 savedComposerChartUuid: `${ComposerChartsTableName}.composer_chart_uuid`,
                 savedComposerChartDashboardUuid: `${ComposerChartsTableName}.dashboard_uuid`,
+                savedComposerChartSlug: `${ComposerChartsTableName}.slug`,
                 createdAt: `${AiArtifactsTableName}.created_at`,
                 versionNumber: `${AiArtifactVersionsTableName}.version_number`,
                 versionUuid: `${AiArtifactVersionsTableName}.ai_artifact_version_uuid`,
@@ -9871,6 +9971,7 @@ export class AiAgentModel {
                     savedDashboardUuid: `${AiArtifactVersionsTableName}.saved_dashboard_uuid`,
                     savedComposerChartUuid: `${ComposerChartsTableName}.composer_chart_uuid`,
                     savedComposerChartDashboardUuid: `${ComposerChartsTableName}.dashboard_uuid`,
+                    savedComposerChartSlug: `${ComposerChartsTableName}.slug`,
                     createdAt: `${AiArtifactsTableName}.created_at`,
                     versionNumber: `${AiArtifactVersionsTableName}.version_number`,
                     versionUuid: `${AiArtifactVersionsTableName}.ai_artifact_version_uuid`,
@@ -10063,6 +10164,7 @@ export class AiAgentModel {
                 savedDashboardUuid: `${AiArtifactVersionsTableName}.saved_dashboard_uuid`,
                 savedComposerChartUuid: `${ComposerChartsTableName}.composer_chart_uuid`,
                 savedComposerChartDashboardUuid: `${ComposerChartsTableName}.dashboard_uuid`,
+                savedComposerChartSlug: `${ComposerChartsTableName}.slug`,
                 createdAt: `${AiArtifactsTableName}.created_at`,
                 versionNumber: `${AiArtifactVersionsTableName}.version_number`,
                 versionUuid: `${AiArtifactVersionsTableName}.ai_artifact_version_uuid`,
