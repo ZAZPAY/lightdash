@@ -7,9 +7,13 @@ export default defineConfig({
         include: [
             'src/**/database/migrations/__tests__/*.migration.integration.ts',
             'src/models/ProjectModel/ProjectModel.membershipOrdering.integration.test.ts',
+            'src/models/ProjectModel/ProjectModel.defaultUserSpaces.integration.test.ts',
+            'src/models/NotificationsModel/NotificationsModel.inApp.integration.test.ts',
+            'src/models/SchedulerModel/SchedulerModel.attention.integration.test.ts',
             'src/models/UsageQueryHistoryModel.integration.test.ts',
             'src/models/MobileSignInCodeModel.integration.test.ts',
             'src/models/SpaceModel.moveToSpace.integration.test.ts',
+            'src/models/ComposerChartModel.uuidOrSlug.integration.test.ts',
             'src/database/entities/organizationColorPalettes.integration.test.ts',
             'src/models/QueryHistoryModel/QueryHistoryModel.resultsCacheStats.integration.test.ts',
         ],

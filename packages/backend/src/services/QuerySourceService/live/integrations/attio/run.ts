@@ -1,28 +1,31 @@
 import {
     ApiConnectorType,
-    ATTIO_OBJECTS,
     ATTIO_WORKSPACE_MEMBERS_PATH,
     DimensionType,
-    getAttioAttributesPath,
     getAttioRecordsQueryPath,
 } from '@lightdash/common';
 import { z } from 'zod';
-import { assertMaxRows } from '../../integration';
-import { readRowsWithinCap } from '../../query/rows';
 import {
-    type LiveCalls,
+    assertMaxRows,
+    readRowsWithinCap,
+    tooManyRowsError,
     type LiveColumn,
     type LiveRunArgs,
     type LiveRunResult,
-    type LiveScanResult,
-} from '../../types';
-import { parseAttioApiName, type AttioValueProperty } from './attributes';
-import { AttioObjectAccessError } from './errors';
+    type LiveRuntime,
+} from '../../sdk';
 import {
     ATTIO_MAX_PAGES,
+    ATTIO_MAX_READ_MS,
     ATTIO_MAX_RECORDS,
     ATTIO_PAGE_SIZE,
-} from './explores';
+    AttioObjectAccessError,
+} from './api';
+import {
+    ATTIO_OBJECT_SLUG,
+    parseAttioApiName,
+    type AttioValueProperty,
+} from './model';
 
 const LABEL = 'Attio';
 
@@ -42,7 +45,7 @@ const VALUE_PROPERTIES = [
     'member_name',
 ] as const satisfies readonly AttioValueProperty[];
 
-const BUILT_IN_COLUMNS = ['record_id', 'web_url', 'created_at'] as const;
+const RECORD_COLUMNS = ['record_id', 'web_url', 'created_at'] as const;
 
 const ATTRIBUTE_COLUMN = new RegExp(
     `^[a-z0-9_]+(\\.(${VALUE_PROPERTIES.join('|')}))?$`,
@@ -53,7 +56,7 @@ const columnSchema = z
     .refine((column) => ATTRIBUTE_COLUMN.test(column), {
         message: `columns are attribute slugs, optionally with .property (${VALUE_PROPERTIES.join(
             ', ',
-        )}), or built-in fields (${BUILT_IN_COLUMNS.join(', ')})`,
+        )}), or declared fields (${RECORD_COLUMNS.join(', ')})`,
     });
 
 const sortSchema = z
@@ -69,12 +72,19 @@ export type AttioSort = z.infer<typeof sortSchema>;
 /** One records query, as compile writes it: one row per record. */
 export const attioRequestSchema = z
     .object({
-        /** The standard object to read, by its slug. */
-        object: z.enum(ATTIO_OBJECTS),
+        /** The standard or custom object to read, by its slug. */
+        object: z
+            .string()
+            .regex(ATTIO_OBJECT_SLUG, 'object must be an Attio object slug'),
         columns: z.array(columnSchema).min(1),
         /** Attio's own filter object, sent as it is. */
         filter: z.record(z.string(), z.unknown()).optional(),
         sorts: z.array(sortSchema).optional(),
+        /**
+         * The rows are sorted here, so the query needs every matching
+         * record and is refused, not cut off, past the cap.
+         */
+        readsAllRecords: z.boolean().optional(),
     })
     .strict();
 
@@ -92,9 +102,31 @@ type AttioRecord = z.infer<typeof recordSchema>;
 
 const recordsResponseSchema = z.object({ data: z.array(recordSchema) });
 
-const readBuiltIn = (
+/**
+ * A record with only the attributes the query reads, current values only.
+ * Attio returns every attribute of every record, tens of KB each, and its
+ * query endpoint can't select attributes, so the rest is dropped per page.
+ */
+const keepColumns = (
     record: AttioRecord,
-    column: (typeof BUILT_IN_COLUMNS)[number],
+    slugs: ReadonlySet<string>,
+): AttioRecord => ({
+    id: { record_id: record.id.record_id },
+    created_at: record.created_at,
+    web_url: record.web_url,
+    values: Object.fromEntries(
+        Object.entries(record.values)
+            .filter(([slug]) => slugs.has(slug))
+            .map(([slug, values]) => [
+                slug,
+                values.filter(({ active_until: activeUntil }) => !activeUntil),
+            ]),
+    ),
+});
+
+const readRecordColumn = (
+    record: AttioRecord,
+    column: (typeof RECORD_COLUMNS)[number],
 ): unknown => {
     switch (column) {
         case 'record_id':
@@ -163,7 +195,6 @@ const readAttribute = (
 ): unknown => {
     const { slug, property } = parseAttioApiName(column);
     const values = (record.values[slug] ?? [])
-        .filter(({ active_until: activeUntil }) => !activeUntil)
         .map((value) => readValue(value, property, memberNames))
         .filter((value) => value !== null && value !== undefined);
     if (values.length === 0) {
@@ -179,8 +210,8 @@ const readColumn = (
     column: string,
     memberNames: MemberNames,
 ): unknown =>
-    (BUILT_IN_COLUMNS as readonly string[]).includes(column)
-        ? readBuiltIn(record, column as (typeof BUILT_IN_COLUMNS)[number])
+    (RECORD_COLUMNS as readonly string[]).includes(column)
+        ? readRecordColumn(record, column as (typeof RECORD_COLUMNS)[number])
         : readAttribute(record, column, memberNames);
 
 const membersResponseSchema = z.object({
@@ -200,7 +231,7 @@ const membersResponseSchema = z.object({
  */
 const readMemberNames = async (
     columns: string[],
-    calls: LiveCalls,
+    runtime: LiveRuntime,
 ): Promise<MemberNames> => {
     const needed = columns.some(
         (column) => parseAttioApiName(column).property === 'member_name',
@@ -209,7 +240,7 @@ const readMemberNames = async (
         return new Map();
     }
     try {
-        const { data } = await calls.fetch(
+        const { data } = await runtime.fetch(
             {
                 method: 'GET',
                 path: ATTIO_WORKSPACE_MEMBERS_PATH,
@@ -260,13 +291,32 @@ const readRecords = async ({
     object,
     request,
     requestedRows,
-    calls,
+    runtime,
 }: {
     object: string;
     request: AttioRequest;
     requestedRows: number;
-    calls: LiveCalls;
+    runtime: LiveRuntime;
 }) => {
+    const slugs = new Set(
+        request.columns.map((column) => parseAttioApiName(column).slug),
+    );
+    const fetchRecords = async (limit: number, offset: number) => {
+        const { data } = await runtime.fetch(
+            {
+                method: 'POST',
+                path: getAttioRecordsQueryPath(object),
+                body: {
+                    ...(request.filter ? { filter: request.filter } : {}),
+                    ...(request.sorts ? { sorts: request.sorts } : {}),
+                    limit,
+                    offset,
+                },
+            },
+            recordsResponseSchema,
+        );
+        return data.map((record) => keepColumns(record, slugs));
+    };
     const records: AttioRecord[] = [];
     const { hasMoreRows } = await readRowsWithinCap({
         label: LABEL,
@@ -274,29 +324,29 @@ const readRecords = async ({
         maxRows: ATTIO_MAX_RECORDS,
         pageSize: ATTIO_PAGE_SIZE,
         maxPages: ATTIO_MAX_PAGES,
+        maxReadMs: ATTIO_MAX_READ_MS,
         fetchPage: async ({ limit, cursor }) => {
             const offset = cursor ? Number(cursor) : 0;
-            const { data } = await calls.fetch(
-                {
-                    method: 'POST',
-                    path: getAttioRecordsQueryPath(object),
-                    body: {
-                        ...(request.filter ? { filter: request.filter } : {}),
-                        ...(request.sorts ? { sorts: request.sorts } : {}),
-                        limit,
-                        offset,
-                    },
-                },
-                recordsResponseSchema,
-            );
+            const data = await fetchRecords(limit, offset);
+            const hasNextPage = data.length === limit;
+            // Attio gives no total, so a query that needs every record asks
+            // for the one past the cap once its first page is full
+            if (request.readsAllRecords && offset === 0 && hasNextPage) {
+                const pastTheCap = await fetchRecords(1, ATTIO_MAX_RECORDS);
+                if (pastTheCap.length > 0) {
+                    throw tooManyRowsError({
+                        label: LABEL,
+                        maxRows: ATTIO_MAX_RECORDS,
+                    });
+                }
+            }
             records.push(...data);
             return {
                 // Rows are only counted here; records keep the values
                 rows: data.map(() => ({})),
-                nextCursor:
-                    data.length === limit
-                        ? String(offset + data.length)
-                        : undefined,
+                nextCursor: hasNextPage
+                    ? String(offset + data.length)
+                    : undefined,
             };
         },
     });
@@ -307,7 +357,7 @@ const readRecords = async ({
 export const runAttioQuery = async ({
     request,
     limit,
-    calls,
+    runtime,
 }: LiveRunArgs<
     ApiConnectorType.ATTIO,
     AttioRequest
@@ -320,9 +370,9 @@ export const runAttioQuery = async ({
             object: request.object,
             request,
             requestedRows: limit,
-            calls,
+            runtime,
         }),
-        readMemberNames(columns, calls),
+        readMemberNames(columns, runtime),
     ]);
     const rows = records.map((record) =>
         Object.fromEntries(
@@ -339,46 +389,4 @@ export const runAttioQuery = async ({
         rows,
         hasMoreRows,
     };
-};
-
-/**
- * Reads each object's attributes, which become its explore's fields. An
- * object the token can't read, or the workspace lacks, keeps its built-in
- * fields; any other failed call, such as a throttled one, fails the scan so
- * the last good scan stays.
- */
-export const scanAttioAttributes = async ({
-    calls,
-}: {
-    calls: LiveCalls;
-}): Promise<LiveScanResult> => {
-    const results = await Promise.allSettled(
-        ATTIO_OBJECTS.map((object) =>
-            calls.fetch(
-                {
-                    method: 'GET',
-                    path: getAttioAttributesPath(object),
-                    body: undefined,
-                },
-                z.unknown(),
-            ),
-        ),
-    );
-    const failed = results.flatMap((result) =>
-        result.status === 'rejected' ? [result.reason as unknown] : [],
-    );
-    const [unexpected] = failed.filter(
-        (error) => !(error instanceof AttioObjectAccessError),
-    );
-    if (unexpected !== undefined) {
-        throw unexpected;
-    }
-    const read = ATTIO_OBJECTS.flatMap((object, index) => {
-        const result = results[index];
-        return result.status === 'fulfilled' ? [[object, result.value]] : [];
-    });
-    if (read.length === 0) {
-        throw failed[0];
-    }
-    return { attioAttributes: Object.fromEntries(read) };
 };

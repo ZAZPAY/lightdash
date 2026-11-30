@@ -1652,7 +1652,6 @@ describe('external-fetch branch', () => {
                 contentType: 'application/json',
                 headers: {},
                 body: { ok: true },
-                truncated: false,
             },
         });
 
@@ -1733,7 +1732,6 @@ describe('external-fetch branch', () => {
                 contentType: 'application/json',
                 headers: {},
                 body: { temperature: 18 },
-                truncated: false,
             },
         });
 
@@ -1760,7 +1758,6 @@ describe('external-fetch branch', () => {
             contentType: 'application/json',
             headers: { 'retry-after': '2' },
             body: 1,
-            truncated: false,
         };
         mockFetchOk({ status: 'ok', results: result });
 
@@ -1808,7 +1805,6 @@ describe('external-fetch branch', () => {
                 status: 200,
                 contentType: 'application/json',
                 body: null,
-                truncated: false,
             },
         });
 
@@ -1835,7 +1831,6 @@ describe('external-fetch branch', () => {
                 status: 200,
                 contentType: 'application/json',
                 body: { ok: true },
-                truncated: false,
             },
         });
 
@@ -1860,7 +1855,6 @@ describe('external-fetch branch', () => {
             status: 'ready',
             httpStatus: 200,
             contentType: 'application/json',
-            truncated: false,
         });
         expect(events[1].responseBody).toEqual({ ok: true });
     });
@@ -2415,6 +2409,81 @@ describe('color scheme push', () => {
         request({ type: APP_SDK_INSIGHTS_REQUEST_MESSAGE, inUse: true });
         await vi.waitFor(() =>
             expect(onInsightsInUse).toHaveBeenCalledTimes(1),
+        );
+    });
+
+    it.each([
+        [undefined, 2000],
+        [5000, 3000],
+    ])(
+        'trims analysis instructions to the organization cap (%s)',
+        async (analysisTextMaxChars, expectedLength) => {
+            const onInsightInstructionsChange = vi.fn();
+            renderHook(() =>
+                useAppSdkBridge({
+                    iframeRef,
+                    expectedPreviewOrigin: window.location.origin,
+                    projectUuid: PROJECT_UUID,
+                    appUuid: APP_UUID,
+                    previewToken: PREVIEW_TOKEN,
+                    colorScheme: 'light',
+                    onInsightInstructionsChange,
+                    analysisTextMaxChars,
+                }),
+            );
+            window.dispatchEvent(
+                new MessageEvent('message', {
+                    data: {
+                        type: APP_SDK_INSIGHTS_REQUEST_MESSAGE,
+                        instructions: 'x'.repeat(3000),
+                    },
+                    source: window,
+                    origin: window.location.origin,
+                }),
+            );
+            await vi.waitFor(() =>
+                expect(onInsightInstructionsChange).toHaveBeenCalledWith(
+                    'x'.repeat(expectedLength),
+                ),
+            );
+        },
+    );
+
+    it('reapplies the cap to declared instructions when it arrives late', async () => {
+        const onInsightInstructionsChange = vi.fn();
+        const { rerender } = renderHook(
+            ({ analysisTextMaxChars }: { analysisTextMaxChars?: number }) =>
+                useAppSdkBridge({
+                    iframeRef,
+                    expectedPreviewOrigin: window.location.origin,
+                    projectUuid: PROJECT_UUID,
+                    appUuid: APP_UUID,
+                    previewToken: PREVIEW_TOKEN,
+                    colorScheme: 'light',
+                    onInsightInstructionsChange,
+                    analysisTextMaxChars,
+                }),
+            { initialProps: {} },
+        );
+        window.dispatchEvent(
+            new MessageEvent('message', {
+                data: {
+                    type: APP_SDK_INSIGHTS_REQUEST_MESSAGE,
+                    instructions: 'x'.repeat(3000),
+                },
+                source: window,
+                origin: window.location.origin,
+            }),
+        );
+        await vi.waitFor(() =>
+            expect(onInsightInstructionsChange).toHaveBeenLastCalledWith(
+                'x'.repeat(2000),
+            ),
+        );
+        // Settings load after the app declared its instructions.
+        rerender({ analysisTextMaxChars: 5000 });
+        expect(onInsightInstructionsChange).toHaveBeenLastCalledWith(
+            'x'.repeat(3000),
         );
     });
 

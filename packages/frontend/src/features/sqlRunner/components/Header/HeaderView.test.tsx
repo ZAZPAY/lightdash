@@ -40,6 +40,11 @@ vi.mock('../../store/hooks', () => ({
         selector(mockState),
 }));
 
+vi.mock(
+    '../../../../ee/features/aiCopilot/components/AskAiAgentMenuItem/AskAiAgentHeaderButton',
+    () => ({ AskAiAgentHeaderButton: () => null }),
+);
+
 vi.mock('../../../../hooks/useProject', () => ({
     useProject: vi.fn(() => ({ data: { upstreamProjectUuid: undefined } })),
 }));
@@ -73,12 +78,8 @@ vi.mock(
     '../../../../components/Explorer/SavedChartsHeader/TitleBreadcrumbs',
     () => ({ TitleBreadCrumbs: () => null }),
 );
-vi.mock(
-    '../../../../components/common/ResourceInfoPopup/ResourceInfoPopup',
-    () => ({ ResourceInfoPopup: () => null }),
-);
-vi.mock('../../../../components/common/PageHeader/UpdatedInfo', () => ({
-    UpdatedInfo: () => null,
+vi.mock('../../../../components/common/Page/HeaderInfoPopover', () => ({
+    HeaderInfoPopover: () => null,
 }));
 
 // Matches AppProviderMock's default user fixture (mockUserResponse).

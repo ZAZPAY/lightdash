@@ -258,6 +258,9 @@ function buildService({
         }),
     };
     const service = new ExternalConnectionService({
+        featureFlagModel: {
+            get: vi.fn().mockResolvedValue({ id: 'flag', enabled: true }),
+        },
         userAttributesModel: {
             getAttributeValuesForOrgMember: vi.fn().mockResolvedValue({}),
             find: vi.fn().mockResolvedValue([]),
@@ -290,7 +293,6 @@ beforeEach(() => {
         contentType: 'application/json',
         headers: {},
         bodyText: '{"ok":true}',
-        truncated: false,
     });
 });
 

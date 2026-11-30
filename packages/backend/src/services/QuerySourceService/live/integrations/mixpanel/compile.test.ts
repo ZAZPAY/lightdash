@@ -17,11 +17,12 @@ import {
 } from '../../explores/definition';
 import { compileMixpanelQuery } from './compile';
 import {
+    MIXPANEL_EVENT_NAMES_EXPLORE,
     MIXPANEL_EVENTS_EXPLORE,
     MIXPANEL_FUNNEL_EXPLORE,
     MIXPANEL_RETENTION_EXPLORE,
     MIXPANEL_TOP_EVENTS_EXPLORE,
-} from './explores';
+} from './model';
 
 const TODAY = '2026-11-09';
 
@@ -34,7 +35,7 @@ const build = (definition: LiveExploreDefinition) => {
         connectionUuid: 'connection-uuid',
         integration: ApiConnectorType.MIXPANEL,
         baseVersion: 1,
-        capabilities: mixpanelIntegration.capabilities,
+        capabilities: mixpanelIntegration.query.capabilities,
         warehouseSqlBuilder: warehouseSqlBuilderFromType(
             SupportedDbtAdapter.DUCKDB,
         ),
@@ -82,6 +83,7 @@ const build = (definition: LiveExploreDefinition) => {
     return { explore, field, rule, query, compile };
 };
 
+const eventNames = build(MIXPANEL_EVENT_NAMES_EXPLORE);
 const topEvents = build(MIXPANEL_TOP_EVENTS_EXPLORE);
 const events = build(MIXPANEL_EVENTS_EXPLORE);
 const funnel = build(MIXPANEL_FUNNEL_EXPLORE);
@@ -90,6 +92,12 @@ const retention = build(MIXPANEL_RETENTION_EXPLORE);
 const signUp = events.rule('event', FilterOperator.EQUALS, ['Sign Up']);
 
 describe('compileMixpanelQuery', () => {
+    it("reads the project's event names without filters", () => {
+        expect(eventNames.compile(eventNames.query(['event'], []))).toEqual({
+            endpoint: 'event_names',
+        });
+    });
+
     it("reads today's top events without filters", () => {
         expect(
             topEvents.compile(topEvents.query(['event'], ['event_count'])),
@@ -111,6 +119,27 @@ describe('compileMixpanelQuery', () => {
                 filters: [],
             });
         });
+
+        it.each([
+            [FilterOperator.LESS_THAN_OR_EQUAL, '2026-10-03', '2026-11-01'],
+            [FilterOperator.LESS_THAN, '2026-10-02', '2026-10-31'],
+        ])(
+            'reads %s 2026-11-01 as the 30 days up to it',
+            (operator, start, end) => {
+                expect(
+                    events.compile(
+                        events.query(
+                            [],
+                            ['event_count'],
+                            [
+                                signUp,
+                                events.rule('date', operator, ['2026-11-01']),
+                            ],
+                        ),
+                    ),
+                ).toMatchObject({ start, end });
+            },
+        );
 
         it('reads the filtered events per month, split by a property, with filters', () => {
             expect(
@@ -317,12 +346,12 @@ describe('compileMixpanelQuery', () => {
                         ]),
                     ],
                 );
-            // Mixpanel reads at most 52 weeks after start: the week of 27 Oct 2025 reaches 26 Oct 2026
+            // Lightdash reads at most 52 weeks after start: the week of 27 Oct 2025 reaches 26 Oct 2026
             expect(retention.compile(cohorts('2026-11-01'))).toMatchObject({
                 unit: 'week',
             });
             expect(() => retention.compile(cohorts('2026-11-02'))).toThrow(
-                /Shorten the cohort date range: Mixpanel reads at most 52 weeks after start, and this range needs 53/,
+                /Shorten the cohort date range: Lightdash reads at most 52 weeks after start, and this range needs 53/,
             );
         });
     });

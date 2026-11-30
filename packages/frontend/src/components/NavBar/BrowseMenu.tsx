@@ -1,12 +1,4 @@
-import { subject } from '@casl/ability';
-import {
-    assertUnreachable,
-    FeatureFlags,
-    getResourceViewItemName,
-    getDocumentUrl,
-    ResourceViewItemType,
-    type ResourceViewItem,
-} from '@lightdash/common';
+import { getResourceViewItemName } from '@lightdash/common';
 import {
     Box,
     Button,
@@ -20,80 +12,42 @@ import {
 } from '@mantine/core';
 import {
     IconCategory,
-    IconChartAreaLine,
     IconChevronDown,
     IconChevronRight,
-    IconAppWindow,
-    IconFileText,
-    IconFolder,
     IconFolders,
-    IconLayoutDashboard,
-    IconPuzzle,
     IconStack2,
 } from '@tabler/icons-react';
 import { useState, type FC } from 'react';
 import { Link } from 'react-router';
 import { ReviewRequestsMenuItem } from '../../ee/features/contentReview';
-import { useChartTypesEnabled } from '../../features/chartTypes/hooks/useChartTypesEnabled';
 import { useHasMetricsInCatalog } from '../../features/metricsCatalog/hooks/useMetricsCatalog';
-import { canOpenSemanticStudio } from '../../features/semanticStudio/permissions';
 import { useFavorites } from '../../hooks/favorites/useFavorites';
 import { useOptionalProjectRoute } from '../../hooks/useProjectRoute';
-import { useServerFeatureFlag } from '../../hooks/useServerOrClientFeatureFlag';
 import { useSpaceSummaries } from '../../hooks/useSpaces';
-import useApp from '../../providers/App/useApp';
 import scrollAreaClasses from '../../styles/ScrollArea.module.css';
+import {
+    BarChartIcon,
+    CustomChartTypeIcon,
+    DashboardIcon,
+    DataAppIcon,
+    DocumentIcon,
+    SpaceIcon,
+} from '../common/ContentIcons';
 import MantineIcon from '../common/MantineIcon';
 import { PolymorphicGroupButton } from '../common/PolymorphicGroupButton';
 import TruncatedText from '../common/TruncatedText';
+import { getFavoriteItemIcon, getFavoriteItemUrl } from './favoriteItems';
 import { MetricsLink } from './MetricsLink';
 import { useNavBarMenuProps } from './NavBarPortalContext';
+import {
+    useCanOpenSemanticStudio,
+    useCanViewChartStudio,
+    useCanViewDataApps,
+} from './useDestinationAccess';
 
 interface Props {
     projectUuid: string;
 }
-
-const getFavoriteItemUrl = (
-    projectUuid: string,
-    projectUrlIdentifier: string,
-    item: ResourceViewItem,
-) => {
-    switch (item.type) {
-        case ResourceViewItemType.DASHBOARD:
-            return `/projects/${projectUrlIdentifier}/dashboards/${item.data.slug}/view`;
-        case ResourceViewItemType.CHART:
-            return `/projects/${projectUrlIdentifier}/saved/${item.data.slug}`;
-        case ResourceViewItemType.SPACE:
-            return `/projects/${projectUrlIdentifier}/spaces/${item.data.uuid}`;
-        case ResourceViewItemType.DATA_APP:
-            return `/projects/${projectUuid}/apps/${item.data.uuid}/view`;
-        case ResourceViewItemType.DOCUMENT:
-            return getDocumentUrl(
-                projectUrlIdentifier,
-                item.data.uuid,
-                item.data.slug,
-            );
-        default:
-            return assertUnreachable(item, `Unknown favorite item type`);
-    }
-};
-
-const getFavoriteItemIcon = (item: ResourceViewItem) => {
-    switch (item.type) {
-        case ResourceViewItemType.DASHBOARD:
-            return IconLayoutDashboard;
-        case ResourceViewItemType.CHART:
-            return IconChartAreaLine;
-        case ResourceViewItemType.SPACE:
-            return IconFolder;
-        case ResourceViewItemType.DATA_APP:
-            return IconAppWindow;
-        case ResourceViewItemType.DOCUMENT:
-            return IconFileText;
-        default:
-            return assertUnreachable(item, `Unknown favorite item type`);
-    }
-};
 
 const BrowseMenu: FC<Props> = ({ projectUuid }) => {
     const menuProps = useNavBarMenuProps();
@@ -116,28 +70,9 @@ const BrowseMenu: FC<Props> = ({ projectUuid }) => {
         projectUuid,
     });
     const { data: favorites } = useFavorites(projectUuid);
-    const { user } = useApp();
-    const dataAppsFlag = useServerFeatureFlag(FeatureFlags.EnableDataApps);
-    const chartTypesEnabled = useChartTypesEnabled();
-    const canViewDataApps = user.data?.ability?.can('view', 'DataApp') ?? false;
-    // The gallery list endpoint is gated on `manage Explore`, not on data app access.
-    const canViewChartTypes =
-        user.data?.ability?.can(
-            'manage',
-            subject('Explore', {
-                organizationUuid: user.data.organizationUuid,
-                projectUuid,
-            }),
-        ) ?? false;
-
-    const canOpenStudio =
-        user.data?.ability && user.data.organizationUuid
-            ? canOpenSemanticStudio(
-                  user.data.ability,
-                  user.data.organizationUuid,
-                  projectUuid,
-              )
-            : false;
+    const canViewDataApps = useCanViewDataApps();
+    const canViewChartStudio = useCanViewChartStudio(projectUuid);
+    const canOpenStudio = useCanOpenSemanticStudio(projectUuid);
 
     const hasFavorites = favorites && favorites.length > 0;
     const hasSpaces = isInitialLoading || (spaces && spaces.length > 0);
@@ -199,7 +134,7 @@ const BrowseMenu: FC<Props> = ({ projectUuid }) => {
                 <Menu.Item
                     component={Link}
                     to={`/projects/${projectUrlIdentifier}/dashboards`}
-                    leftSection={<MantineIcon icon={IconLayoutDashboard} />}
+                    leftSection={<MantineIcon icon={DashboardIcon} />}
                     data-tour-nav="all-dashboards"
                     data-tour-hint="Open All dashboards"
                 >
@@ -209,7 +144,7 @@ const BrowseMenu: FC<Props> = ({ projectUuid }) => {
                 <Menu.Item
                     component={Link}
                     to={`/projects/${projectUrlIdentifier}/saved`}
-                    leftSection={<MantineIcon icon={IconChartAreaLine} />}
+                    leftSection={<MantineIcon icon={BarChartIcon} />}
                     data-tour-nav="all-charts"
                     data-tour-hint="Open All saved charts"
                 >
@@ -219,18 +154,18 @@ const BrowseMenu: FC<Props> = ({ projectUuid }) => {
                 <Menu.Item
                     component={Link}
                     to={`/projects/${projectUrlIdentifier}/documents`}
-                    leftSection={<MantineIcon icon={IconFileText} />}
+                    leftSection={<MantineIcon icon={DocumentIcon} />}
                     data-tour-nav="all-documents"
                     data-tour-hint="Open All documents"
                 >
                     All documents
                 </Menu.Item>
 
-                {dataAppsFlag.data?.enabled && canViewDataApps && (
+                {canViewDataApps && (
                     <Menu.Item
                         component={Link}
                         to={`/projects/${projectUuid}/apps`}
-                        leftSection={<MantineIcon icon={IconAppWindow} />}
+                        leftSection={<MantineIcon icon={DataAppIcon} />}
                         // Anchor for scope walkthroughs (data-tour-via)
                         data-tour-nav="all-apps"
                         data-tour-hint="Open All data apps"
@@ -239,11 +174,11 @@ const BrowseMenu: FC<Props> = ({ projectUuid }) => {
                     </Menu.Item>
                 )}
 
-                {chartTypesEnabled.enabled && canViewChartTypes && (
+                {canViewChartStudio && (
                     <Menu.Item
                         component={Link}
                         to={`/projects/${projectUrlIdentifier}/chart-studio`}
-                        leftSection={<MantineIcon icon={IconPuzzle} />}
+                        leftSection={<MantineIcon icon={CustomChartTypeIcon} />}
                     >
                         Chart Studio
                     </Menu.Item>
@@ -356,7 +291,7 @@ const BrowseMenu: FC<Props> = ({ projectUuid }) => {
                                                     to={`/projects/${projectUrlIdentifier}/spaces/${space.uuid}`}
                                                     leftSection={
                                                         <MantineIcon
-                                                            icon={IconFolder}
+                                                            icon={SpaceIcon}
                                                         />
                                                     }
                                                 >

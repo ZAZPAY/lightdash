@@ -7,6 +7,8 @@ import {
     FeatureFlags,
     ForbiddenError,
     formatSemanticStudioRejection,
+    getDeployRefusalActor,
+    getDeployRefusalMessage,
     getErrorMessage,
     getItemId,
     isChartValidationError,
@@ -27,6 +29,7 @@ import {
     UNTITLED_WORKSPACE_NAME,
     upsertProjectContextEntries,
     ValidationTarget,
+    type AiWebAppThreadCreatedFrom,
     type Explore,
     type ExploreError,
     type ExploreType,
@@ -387,7 +390,10 @@ export class SemanticStudioService extends BaseService {
             return {
                 reason: 'no_access',
                 error: new ForbiddenError(
-                    'User does not have permission to deploy to this project',
+                    getDeployRefusalMessage(
+                        getDeployRefusalActor(user),
+                        project,
+                    ),
                 ),
             };
         }
@@ -510,6 +516,21 @@ export class SemanticStudioService extends BaseService {
             await this.projectModel.get(projectUuid),
         );
         return blocker ? { ...status, enabled: false, blocker } : status;
+    }
+
+    /** A Studio thread starts from the app, for someone who can change this project's semantic layer. */
+    async assertCanStartThread(
+        user: SessionUser,
+        projectUuid: string,
+        surface: AiWebAppThreadCreatedFrom,
+    ): Promise<void> {
+        // Only the app starts these; an embed or scheduler keeps its own origin.
+        if (surface !== 'web_app') {
+            throw new ParameterError(
+                'A Semantic Studio thread can only be started from the app',
+            );
+        }
+        await this.assertCanUseStudio(user, projectUuid);
     }
 
     /** Whether this person can change this project's models here, and what applying a draft would do. */

@@ -1,11 +1,13 @@
 import { subject } from '@casl/ability';
 import {
+    APP_PDF_EXPORT_UNSUPPORTED_ERROR,
     assertIsAccountWithOrg,
     CreateSchedulerAndTargets,
     CreateSchedulerLog,
     DATA_APP_VIZ_TEMPLATE,
     ForbiddenError,
     getErrorMessage,
+    getSchedulerResourcePath,
     getSchedulerResourceTypeAndId,
     getTimezoneLabel,
     getTotalFilterRules,
@@ -54,6 +56,7 @@ import {
     UpdateSchedulerAndTargetsWithoutId,
     UserSchedulersSummary,
     type Account,
+    type PersistedDataAppDataReferences,
     type SchedulerAppState,
 } from '@lightdash/common';
 import cronstrue from 'cronstrue';
@@ -86,8 +89,19 @@ import type { SoftDeleteOptions } from '../SoftDeletableService';
 import type { SpacePermissionService } from '../SpaceService/SpacePermissionService';
 import { UserService } from '../UserService';
 import { assertCanReplaceChartFilters } from './chartFilterOverridesAccess';
+import type {
+    SheetsFailureNotification,
+    SheetsNoticeChannel,
+    SheetsNoticeDelivery,
+} from './SheetsFailureNotifications';
+
+type SendSheetsNotice = (
+    notice: SheetsFailureNotification,
+    channel: SheetsNoticeChannel,
+) => Promise<void>;
 
 type SchedulerServiceArguments = {
+    sendSheetsNotice: SendSheetsNotice;
     lightdashConfig: LightdashConfig;
     analytics: LightdashAnalytics;
     schedulerModel: SchedulerModel;
@@ -104,6 +118,12 @@ type SchedulerServiceArguments = {
     userService: UserService;
     jobModel: JobModel;
     spacePermissionService: SpacePermissionService;
+    // EE only: the app source scan, re-run lazily when the stored one is
+    // stale. Core builds have no data apps and leave it undefined.
+    getAppVersionDataReferences?: (
+        appUuid: string,
+        version: number,
+    ) => Promise<PersistedDataAppDataReferences | null>;
 };
 
 const getLightdashJobUuid = (
@@ -158,7 +178,12 @@ export class SchedulerService extends BaseService {
 
     spacePermissionService: SpacePermissionService;
 
+    private readonly sendSheetsNotice: SendSheetsNotice;
+
+    private readonly getAppVersionDataReferences: SchedulerServiceArguments['getAppVersionDataReferences'];
+
     constructor({
+        sendSheetsNotice,
         lightdashConfig,
         analytics,
         schedulerModel,
@@ -175,8 +200,10 @@ export class SchedulerService extends BaseService {
         userService,
         jobModel,
         spacePermissionService,
+        getAppVersionDataReferences,
     }: SchedulerServiceArguments) {
         super();
+        this.sendSheetsNotice = sendSheetsNotice;
         this.lightdashConfig = lightdashConfig;
         this.analytics = analytics;
         this.schedulerModel = schedulerModel;
@@ -193,6 +220,7 @@ export class SchedulerService extends BaseService {
         this.userService = userService;
         this.jobModel = jobModel;
         this.spacePermissionService = spacePermissionService;
+        this.getAppVersionDataReferences = getAppVersionDataReferences;
     }
 
     public async getSchedulerProjectContext(
@@ -531,6 +559,8 @@ export class SchedulerService extends BaseService {
             resourceType?: 'chart' | 'dashboard';
             resourceUuids?: string[];
             destinations?: string[];
+            needsAttention?: boolean;
+            enabled?: boolean;
         },
         includeLatestRun?: boolean,
     ): Promise<KnexPaginatedData<SchedulerAndTargets[]>> {
@@ -673,6 +703,31 @@ export class SchedulerService extends BaseService {
         }
     }
 
+    /**
+     * PDF deliveries send the app's own PDF build. Rejects only when the
+     * source scan says the latest ready version registers none — a version
+     * whose scan is unavailable passes and falls back to the send-time error.
+     * Call after the access checks: the answer reveals app internals.
+     */
+    private async validateAppPdfExport(
+        appUuid: string,
+        format: SchedulerFormat,
+    ): Promise<void> {
+        if (format !== SchedulerFormat.PDF) return;
+        const latestReady = await this.appModel.getLatestReadyVersion(appUuid);
+        if (!latestReady) return;
+        // A failed scan must never block a delivery.
+        const dataReferences = this.getAppVersionDataReferences
+            ? await this.getAppVersionDataReferences(
+                  appUuid,
+                  latestReady.version,
+              ).catch(() => null)
+            : latestReady.data_references;
+        if (dataReferences?.registersPdfExport === false) {
+            throw new ParameterError(APP_PDF_EXPORT_UNSUPPORTED_ERROR);
+        }
+    }
+
     private async checkAppScheduledDeliveryAccess(
         user: SessionUser,
         appUuid: string,
@@ -780,6 +835,7 @@ export class SchedulerService extends BaseService {
             newScheduler.format,
             newScheduler.targets,
         );
+        await this.validateAppPdfExport(appUuid, newScheduler.format);
         if (!isValidFrequency(newScheduler.cron)) {
             throw new ParameterError(
                 'Frequency not allowed, custom input is limited to hourly',
@@ -906,6 +962,8 @@ export class SchedulerService extends BaseService {
             resourceType?: 'chart' | 'dashboard';
             resourceUuids?: string[];
             destinations?: string[];
+            needsAttention?: boolean;
+            enabled?: boolean;
         },
         includeLatestRun?: boolean,
     ): Promise<KnexPaginatedData<SchedulerAndTargets[]>> {
@@ -1061,6 +1119,14 @@ export class SchedulerService extends BaseService {
 
         if (isAppScheduler(existingScheduler)) {
             SchedulerService.validateAppSchedulerDelivery(updatedScheduler);
+            // Only on a switch to PDF: an existing PDF delivery stays editable
+            // after the app drops its export.
+            if (existingScheduler.format !== SchedulerFormat.PDF) {
+                await this.validateAppPdfExport(
+                    existingScheduler.appUuid,
+                    updatedScheduler.format,
+                );
+            }
         }
 
         if (updatedScheduler.format === SchedulerFormat.GSHEETS) {
@@ -1162,10 +1228,48 @@ export class SchedulerService extends BaseService {
         return scheduler;
     }
 
+    async deliverSheetsFailureNotice({
+        schedulerUuid,
+        event,
+        channel,
+    }: SheetsNoticeDelivery): Promise<void> {
+        const scheduler = await this.schedulerModel.getScheduler(schedulerUuid);
+        const { projectUuid, organizationUuid } = scheduler.projectUuid
+            ? await this.projectModel.getSummary(scheduler.projectUuid)
+            : await this.getSchedulerProjectContext(scheduler);
+        const search = new URLSearchParams({
+            needsAttention: 'true',
+            nameSearch: scheduler.name,
+        });
+        let deliveryUrl = `${this.lightdashConfig.siteUrl}/generalSettings/projectManagement/${projectUuid}/scheduledDeliveries?${search}`;
+        if (channel === 'inApp') {
+            const { resourceType, resourceId } =
+                getSchedulerResourceTypeAndId(scheduler);
+            const path = getSchedulerResourcePath(
+                projectUuid,
+                resourceType,
+                resourceId,
+            );
+            deliveryUrl = `${path}?scheduler_uuid=${schedulerUuid}&isSync=true`;
+        }
+        await this.sendSheetsNotice(
+            {
+                organizationUuid,
+                schedulerUuid,
+                ownerUuid: scheduler.createdBy,
+                schedulerName: scheduler.name,
+                deliveryUrl,
+                event,
+            },
+            channel,
+        );
+    }
+
     async setSchedulerEnabled(
         user: SessionUser,
         schedulerUuid: string,
         enabled: boolean,
+        automaticallyDisabledReason: string | null = null,
     ): Promise<SchedulerAndTargets> {
         if (!isUserWithOrg(user)) {
             throw new ForbiddenError('User is not part of an organization');
@@ -1185,6 +1289,7 @@ export class SchedulerService extends BaseService {
         const scheduler = await this.schedulerModel.setSchedulerEnabled(
             schedulerUuid,
             enabled,
+            automaticallyDisabledReason,
         );
 
         if (enabled) {
@@ -1834,6 +1939,13 @@ export class SchedulerService extends BaseService {
             throw new ForbiddenError();
         }
 
+        if (isAppScheduler(scheduler)) {
+            await this.validateAppPdfExport(
+                scheduler.appUuid,
+                scheduler.format,
+            );
+        }
+
         if (isChartScheduler(scheduler) && scheduler.filters) {
             assertCanReplaceChartFilters({
                 ability: auditedAbility,
@@ -1912,6 +2024,14 @@ export class SchedulerService extends BaseService {
         );
 
         await this.checkViewResource(user, scheduler);
+
+        // Fail now rather than with a failure email after the job runs.
+        if (isAppScheduler(scheduler)) {
+            await this.validateAppPdfExport(
+                scheduler.appUuid,
+                scheduler.format,
+            );
+        }
 
         return this.schedulerClient.addScheduledDeliveryJob(
             new Date(),

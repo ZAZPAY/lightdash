@@ -9,11 +9,13 @@ import {
 import {
     getActiveFilterRules,
     getApiName,
+    getLiveDateRange,
     getLiveDefinitionName,
     getLiveExplore,
+    refuseLiveQuery,
+    toAbsoluteDateRange,
     type LiveCompiledRequest,
-} from '../../explores/definition';
-import { getLiveDateRange, toAbsoluteDateRange } from '../../query/dateRange';
+} from '../../sdk';
 import { type GithubRequest } from './run';
 
 /** The first day GitHub can have anything on, for open-ended date filters. */
@@ -46,11 +48,29 @@ const ISSUE_STATES: Record<string, string> = {
 const STATE_REASONS: Record<string, string> = {
     completed: 'reason:completed',
     not_planned: 'reason:"not planned"',
+    duplicate: 'reason:duplicate',
     reopened: 'reason:reopened',
 };
 
 /** A search term or qualifier value; quotes would end it early. */
 const quote = (value: unknown) => `"${String(value).replace(/"/g, '')}"`;
+
+// A login (managed accounts end in _shortcode), @me for the token's owner,
+// a bot such as dependabot[bot], or an app such as app/dependabot; anything
+// else ends the qualifier
+const GITHUB_LOGIN = /^(@me|(app\/)?[A-Za-z0-9_-]+(\[bot\])?)$/;
+
+/** A login for an author or assignee qualifier, refused unless it is one. */
+const toLogin = (value: unknown, label: string) => {
+    const login = String(value).trim();
+    if (!GITHUB_LOGIN.test(login)) {
+        throw refuseLiveQuery(
+            'live_source.refused.filter_operator',
+            `${label} must be a GitHub username, such as octocat; "${login}" isn't one.`,
+        );
+    }
+    return login;
+};
 
 const toDateRange = (rule: FilterRule, today: string) => {
     const { startDate, endDate } = toAbsoluteDateRange(
@@ -102,9 +122,9 @@ const toQualifier = (
                 : `${words} ${scope}`;
         }
         case 'author':
-            return match('author', String(value).trim());
+            return match('author', toLogin(value, 'Author'));
         case 'assignee':
-            return match('assignee', String(value).trim());
+            return match('assignee', toLogin(value, 'Assignee'));
         case 'labels':
             return match('label', quote(value));
         case 'state':
@@ -194,6 +214,8 @@ const compileSearch = ({
             { kind: 'search' }
         >['columns'],
         ...sort,
+        // Sorted here, so every row is needed: refuse from the first page's total
+        ...(localSorts.length > 0 ? { readAll: true } : {}),
     };
     return { query: JSON.stringify(request), localSorts };
 };

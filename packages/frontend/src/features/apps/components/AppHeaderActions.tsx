@@ -2,6 +2,7 @@ import { ActionIcon, Divider, Tooltip } from '@mantine/core';
 import { IconExternalLink, IconPencil, IconRefresh } from '@tabler/icons-react';
 import { type FC, type ReactNode } from 'react';
 import MantineIcon from '../../../components/common/MantineIcon';
+import { useSchedulerDeepLink } from '../../scheduler/hooks/useSchedulerDeepLink';
 import AppActionsMenu, { type AppActionsMenuProps } from './AppActionsMenu';
 
 type Props = Pick<
@@ -46,6 +47,9 @@ type Props = Pick<
     /** Tools that act on the running app (element picker, screenshot,
      *  capture), shown first. Null when there are none. */
     previewTools: ReactNode;
+    /** Ask AI button shown before the edit pencil. Null on surfaces
+     *  without it (the builder). */
+    askAiButton: ReactNode;
 };
 
 /**
@@ -65,8 +69,11 @@ const AppHeaderActions: FC<Props> = ({
     fullscreenToggle,
     openUrl,
     previewTools,
+    askAiButton,
     ...menuProps
 }) => {
+    const schedulerDeepLink = useSchedulerDeepLink();
+
     return (
         <>
             {previewTools && (
@@ -75,6 +82,7 @@ const AppHeaderActions: FC<Props> = ({
                     <Divider orientation="vertical" h={16} my="auto" />
                 </>
             )}
+            {askAiButton}
             {onEdit && (
                 <>
                     <Tooltip
@@ -149,6 +157,7 @@ const AppHeaderActions: FC<Props> = ({
             {fullscreenToggle}
             <AppActionsMenu
                 {...menuProps}
+                schedulerDeepLink={schedulerDeepLink}
                 target={{ variant: 'subtle' }}
                 onRefresh={null}
                 shareMenu={{ copyUrl: shareUrl }}

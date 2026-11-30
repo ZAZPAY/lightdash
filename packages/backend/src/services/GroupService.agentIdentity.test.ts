@@ -1,6 +1,7 @@
 import { Ability } from '@casl/ability';
 import {
     AgentActorSurface,
+    AgentCapability,
     AiAccessRefusedError,
     FeatureFlags,
     PromotionAction,
@@ -18,7 +19,7 @@ import {
 import { GroupsService } from './GroupService';
 
 const setup = (
-    mode: 'managed' | 'admission' | 'people-only',
+    mode: 'restricted' | 'admission' | 'people-only',
     enabled = true,
 ) => {
     const account = fromSession(
@@ -53,10 +54,10 @@ const setup = (
     const getPolicy = vi
         .spyOn(AgentCapabilityPolicyModel.prototype, 'get')
         .mockResolvedValue({
-            mode: mode === 'managed' ? 'managed' : 'legacy',
             version: 1,
             allowedGroupUuids: mode === 'people-only' ? null : [group.uuid],
-            allowedCapabilities: null,
+            allowedCapabilities:
+                mode !== 'restricted' ? null : Object.values(AgentCapability),
         });
     const service = new GroupsService({
         analytics: { track: vi.fn() } as never,
@@ -95,7 +96,7 @@ const operations = ['add', 'remove', 'replace', 'delete', 'upsert'] as const;
 
 afterEach(() => vi.restoreAllMocks());
 
-describe.each(['managed', 'admission', 'people-only'] as const)(
+describe.each(['restricted', 'admission', 'people-only'] as const)(
     'group policy changes in %s mode',
     (mode) => {
         test.each(operations)(

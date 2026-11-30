@@ -11,12 +11,12 @@ import {
     getApiName,
     getLiveDefinitionName,
     getLiveExplore,
+    resolveAbsoluteDateRange,
     toFieldCombinationIssue,
     toLiveQueryError,
     type LiveCompiledRequest,
-} from '../../explores/definition';
-import { resolveAbsoluteDateRange } from '../../query/dateRange';
-import { isMixpanelProperty, type MixpanelProperty } from './explores';
+} from '../../sdk';
+import { isMixpanelProperty, type MixpanelProperty } from './api';
 import {
     getRetentionPeriods,
     MIXPANEL_CALLS_PER_QUERY,
@@ -278,7 +278,7 @@ const toRetention = (
     if (periods.capped) {
         throw refuse(
             null,
-            `Shorten the cohort date range: Mixpanel reads at most ${periods.max} ${unit}s after start, and this range needs ${periods.needed}.`,
+            `Shorten the cohort date range: Lightdash reads at most ${periods.max} ${unit}s after start, and this range needs ${periods.needed}.`,
         );
     }
     const single = (name: string) => {
@@ -314,9 +314,16 @@ export const compileMixpanelQuery = ({
     metricQuery: MetricQuery;
     today: string;
 }): LiveCompiledRequest => {
+    const definition = getLiveDefinitionName(explore);
+    // Event names has no metrics, so it skips the metric checks
+    if (definition === 'event_names') {
+        return {
+            query: JSON.stringify({ endpoint: 'event_names' }),
+            localSorts: metricQuery.sorts,
+        };
+    }
     const query = readQuery(explore, metricQuery, today);
     const request = (() => {
-        const definition = getLiveDefinitionName(explore);
         switch (definition) {
             case 'top_events':
                 return { endpoint: 'top_events' } as const;

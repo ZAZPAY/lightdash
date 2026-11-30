@@ -2,6 +2,7 @@ import { SSOClient } from '@aws-sdk/client-sso';
 import { SSOOIDCClient } from '@aws-sdk/client-sso-oidc';
 import { Ability } from '@casl/ability';
 import {
+    AgentCapability,
     AnyType,
     AuthorizationError,
     CommercialFeatureFlags,
@@ -12,6 +13,7 @@ import {
     FeatureFlags,
     ForbiddenError,
     getUserAbilityBuilder,
+    InvalidUser,
     InviteLinkPurpose,
     LightdashUser,
     LocalIssuerTypes,
@@ -65,6 +67,7 @@ import { WarehouseAvailableTablesModel } from '../models/WarehouseAvailableTable
 import { getOrganizationSystemRoleScopes } from '../utils/organizationRolePermissions';
 import { type SnowflakeAgentClientResolver } from './AiAccessService/SnowflakeAgentClientResolver';
 import { snowflakeAgentClientMock } from './AiAccessService/SnowflakeAgentClientResolver.mock';
+import { invalidateSessionMaxLifetimeCache } from './OrganizationSettingsService/SessionLifetimePolicy';
 import { UserService } from './UserService';
 import {
     authenticatedUser,
@@ -197,6 +200,7 @@ const organizationModel = {
 
 const projectModel = {
     getProjectsWithDefaultUserSpaces: vi.fn(async () => []),
+    restoreMissingDefaultUserSpacesParents: vi.fn(async () => []),
     ensureDefaultUserSpace: vi.fn(async () => undefined),
 };
 
@@ -5147,16 +5151,24 @@ describe('UserService', () => {
     });
 
     describe('createPendingUserAndInviteLink', () => {
-        test.each(['managed', 'legacy', 'off', 'pat', 'session'] as const)(
+        test.each([
+            'restricted',
+            'unrestricted',
+            'off',
+            'pat',
+            'session',
+        ] as const)(
             'handles %s invite role grants before persistence',
             async (mode) => {
                 const policy = vi
                     .spyOn(AgentCapabilityPolicyModel.prototype, 'get')
                     .mockResolvedValue({
                         allowedGroupUuids: null,
-                        mode: mode === 'legacy' ? 'legacy' : 'managed',
                         version: 1,
-                        allowedCapabilities: null,
+                        allowedCapabilities:
+                            mode === 'unrestricted'
+                                ? null
+                                : Object.values(AgentCapability),
                     });
                 const actor = { ...sessionUser };
                 if (mode !== 'pat' && mode !== 'session')
@@ -5181,7 +5193,7 @@ describe('UserService', () => {
                         actor,
                         inviteUser,
                     );
-                    if (mode === 'managed') {
+                    if (mode === 'restricted') {
                         await expect(result).rejects.toMatchObject({
                             refusal: { reason: 'agent_capability_denied' },
                         });
@@ -5216,9 +5228,8 @@ describe('UserService', () => {
                     .spyOn(AgentCapabilityPolicyModel.prototype, 'get')
                     .mockResolvedValue({
                         allowedGroupUuids: null,
-                        mode: 'managed',
                         version: 1,
-                        allowedCapabilities: null,
+                        allowedCapabilities: Object.values(AgentCapability),
                     });
                 const originalFind =
                     userModel.findUserByEmail.getMockImplementation();
@@ -5932,6 +5943,32 @@ describe('UserService', () => {
             await callOnLogin(service, makeSessionUser());
 
             expect(projectModel.ensureDefaultUserSpace).not.toHaveBeenCalled();
+        });
+
+        test('should restore a missing parent folder before creating spaces', async () => {
+            const service = createUserService(lightdashConfigMock);
+
+            (
+                projectModel.restoreMissingDefaultUserSpacesParents as import('vitest').Mock
+            ).mockResolvedValueOnce([projectWithDefaultSpaces.projectUuid]);
+            (
+                projectModel.getProjectsWithDefaultUserSpaces as import('vitest').Mock
+            ).mockResolvedValueOnce([projectWithDefaultSpaces]);
+
+            await callOnLogin(service, makeSessionUser());
+
+            expect(
+                (
+                    projectModel.restoreMissingDefaultUserSpacesParents as import('vitest').Mock
+                ).mock.invocationCallOrder[0],
+            ).toBeLessThan(
+                (
+                    projectModel.getProjectsWithDefaultUserSpaces as import('vitest').Mock
+                ).mock.invocationCallOrder[0],
+            );
+            expect(projectModel.ensureDefaultUserSpace).toHaveBeenCalledTimes(
+                1,
+            );
         });
 
         test('should create space for interactive viewer', async () => {
@@ -6819,4 +6856,71 @@ describe('strict personal overlay (agent-identity on)', () => {
             });
         },
     );
+});
+
+describe('UserService.resolveSessionUser maximum session length', () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    const noImpersonation = undefined;
+    const clearImpersonation = vi.fn();
+    const settingsGet = organizationSettingsModel.get as import('vitest').Mock;
+
+    const resolve = (
+        service: UserService,
+        organization: string,
+        loginAt?: number,
+    ) =>
+        service.resolveSessionUser(
+            { id: sessionUser.userUuid, organization, loginAt },
+            noImpersonation,
+            clearImpersonation,
+        );
+
+    test('keeps a session when the organization has no limit', async () => {
+        invalidateSessionMaxLifetimeCache('org-no-limit');
+        settingsGet.mockResolvedValueOnce({ sessionMaxLifetimeHours: null });
+        const service = createUserService(licensedConfigMock);
+
+        await expect(resolve(service, 'org-no-limit')).resolves.toBeDefined();
+    });
+
+    test('keeps a session younger than the organization limit', async () => {
+        invalidateSessionMaxLifetimeCache('org-young');
+        settingsGet.mockResolvedValueOnce({ sessionMaxLifetimeHours: 24 });
+        const service = createUserService(licensedConfigMock);
+
+        await expect(
+            resolve(service, 'org-young', Date.now() - 23 * HOUR_MS),
+        ).resolves.toBeDefined();
+    });
+
+    test('ends a session older than the organization limit', async () => {
+        invalidateSessionMaxLifetimeCache('org-old');
+        settingsGet.mockResolvedValueOnce({ sessionMaxLifetimeHours: 24 });
+        const service = createUserService(licensedConfigMock);
+
+        await expect(
+            resolve(service, 'org-old', Date.now() - 25 * HOUR_MS),
+        ).rejects.toThrow(InvalidUser);
+    });
+
+    test('ends a session with no sign-in time once a limit is set', async () => {
+        invalidateSessionMaxLifetimeCache('org-unstamped');
+        settingsGet.mockResolvedValueOnce({ sessionMaxLifetimeHours: 24 });
+        const service = createUserService(licensedConfigMock);
+
+        await expect(resolve(service, 'org-unstamped')).rejects.toThrow(
+            InvalidUser,
+        );
+    });
+
+    test('ignores the limit without a licence', async () => {
+        invalidateSessionMaxLifetimeCache('org-unlicensed');
+        const callsBefore = settingsGet.mock.calls.length;
+        const service = createUserService(lightdashConfigMock);
+
+        await expect(
+            resolve(service, 'org-unlicensed', Date.now() - 1000 * HOUR_MS),
+        ).resolves.toBeDefined();
+        expect(settingsGet.mock.calls.length).toBe(callsBefore);
+    });
 });

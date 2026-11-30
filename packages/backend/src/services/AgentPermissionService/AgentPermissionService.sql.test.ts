@@ -18,78 +18,82 @@ afterAll(async () => database.destroy());
 
 test.each([
     {
-        name: 'legacy null',
-        mode: 'legacy',
+        name: 'unrestricted null',
+        mode: 'unrestricted',
         groups: null,
         live: false,
         member: true,
     },
     {
-        name: 'legacy live member',
-        mode: 'legacy',
+        name: 'unrestricted live member',
+        mode: 'unrestricted',
         groups: ['live'],
         live: true,
         member: true,
     },
     {
-        name: 'legacy live non-member',
-        mode: 'legacy',
+        name: 'unrestricted live non-member',
+        mode: 'unrestricted',
         groups: ['live'],
         live: true,
         member: false,
     },
     {
-        name: 'legacy deleted',
-        mode: 'legacy',
+        name: 'unrestricted deleted',
+        mode: 'unrestricted',
         groups: ['deleted'],
         live: false,
         member: false,
     },
     {
-        name: 'legacy empty',
-        mode: 'legacy',
+        name: 'unrestricted empty',
+        mode: 'unrestricted',
         groups: [],
         live: false,
         member: false,
     },
     {
-        name: 'managed null',
-        mode: 'managed',
+        name: 'restricted null',
+        mode: 'restricted',
         groups: null,
         live: false,
         member: true,
     },
     {
-        name: 'managed live member',
-        mode: 'managed',
+        name: 'restricted live member',
+        mode: 'restricted',
         groups: ['live'],
         live: true,
         member: true,
     },
     {
-        name: 'managed live non-member',
-        mode: 'managed',
+        name: 'restricted live non-member',
+        mode: 'restricted',
         groups: ['live'],
         live: true,
         member: false,
     },
     {
-        name: 'managed deleted',
-        mode: 'managed',
+        name: 'restricted deleted',
+        mode: 'restricted',
         groups: ['deleted'],
         live: false,
         member: false,
     },
     {
-        name: 'managed empty',
-        mode: 'managed',
+        name: 'restricted empty',
+        mode: 'restricted',
         groups: [],
         live: false,
         member: false,
     },
 ] as const)('characterizes direct and gated SQL: $name', async (profile) => {
     const h = setupPermissionSql(database, tracker);
-    h.state.policy.mode = profile.mode;
+    h.state.policy.allowedCapabilities =
+        profile.mode === 'unrestricted'
+            ? null
+            : (h.state.policy.allowedCapabilities ??
+              Object.values(AgentCapability));
     h.state.policy.allowedGroupUuids =
         profile.groups === null ? null : [...profile.groups];
     h.state.existingGroups = profile.live ? ['live'] : [];
@@ -162,10 +166,10 @@ test.each([
 });
 
 test.each([{ groups: null }, { groups: ['live'] }])(
-    'managed evaluation ignores stored people without a hydration read: $groups',
+    'restricted evaluation ignores stored people without a hydration read: $groups',
     async ({ groups }) => {
         const h = setupPermissionSql(database, tracker);
-        h.state.policy.mode = 'managed';
+        h.state.policy.allowedCapabilities ??= Object.values(AgentCapability);
         h.state.allowedUserUuids = [h.operation.account.user.id];
         h.state.policy.allowedGroupUuids = groups;
         const request = await h.service.loadRequest(
@@ -186,9 +190,6 @@ test.each([{ groups: null }, { groups: ['live'] }])(
             membership: groups === null ? 0 : 1,
         });
         expect(h.deps.projectModel.getSummary).toHaveBeenCalledTimes(3);
-        expect(h.deps.userModel.getAgentRoleAssignments).toHaveBeenCalledTimes(
-            3,
-        );
     },
 );
 
@@ -443,7 +444,7 @@ test.each([
     {
         name: 'missing',
         missing: true,
-        mode: 'legacy',
+        mode: 'unrestricted',
         groups: null,
         people: null,
         members: true,
@@ -454,7 +455,7 @@ test.each([
     {
         name: 'partly deleted',
         missing: false,
-        mode: 'legacy',
+        mode: 'unrestricted',
         groups: ['live', 'deleted'],
         people: null,
         members: true,
@@ -463,9 +464,9 @@ test.each([
         admitted: true,
     },
     {
-        name: 'retained legacy people',
+        name: 'retained unrestricted people',
         missing: false,
-        mode: 'legacy',
+        mode: 'unrestricted',
         groups: ['live'],
         people: ['departed'],
         members: true,
@@ -474,9 +475,9 @@ test.each([
         admitted: true,
     },
     {
-        name: 'departed managed people',
+        name: 'departed restricted people',
         missing: false,
-        mode: 'managed',
+        mode: 'restricted',
         groups: ['live'],
         people: ['departed'],
         members: true,
@@ -485,9 +486,9 @@ test.each([
         admitted: true,
     },
     {
-        name: 'empty managed people',
+        name: 'empty restricted people',
         missing: false,
-        mode: 'managed',
+        mode: 'restricted',
         groups: ['live'],
         people: [],
         members: true,
@@ -498,7 +499,7 @@ test.each([
     {
         name: 'foreign groups',
         missing: false,
-        mode: 'legacy',
+        mode: 'unrestricted',
         groups: ['foreign'],
         people: null,
         members: true,
@@ -509,7 +510,11 @@ test.each([
 ] as const)('preserves edge admission and SQL: $name', async (profile) => {
     const h = setupPermissionSql(database, tracker);
     h.state.missing = profile.missing;
-    h.state.policy.mode = profile.mode;
+    h.state.policy.allowedCapabilities =
+        profile.mode === 'unrestricted'
+            ? null
+            : (h.state.policy.allowedCapabilities ??
+              Object.values(AgentCapability));
     h.state.policy.allowedGroupUuids =
         profile.groups === null ? null : [...profile.groups];
     h.state.allowedUserUuids =
@@ -532,7 +537,11 @@ test.each([
     });
     expect(h.deps.areGroupsAvailable).not.toHaveBeenCalled();
     if (profile.name === 'partly deleted')
-        expect(tracker.history.select[1].bindings).toEqual([
+        expect(
+            tracker.history.select.find((query) =>
+                query.sql.includes('from "group_memberships"'),
+            )?.bindings,
+        ).toEqual([
             h.operation.account.user.id,
             h.operation.organizationUuid,
             'live',
@@ -541,7 +550,7 @@ test.each([
 });
 
 test.each(['deleted', 'empty', 'non-member'])(
-    'keeps the full legacy refusal and activity record: %s',
+    'keeps the full unrestricted refusal and activity record: %s',
     async (state) => {
         const h = setupPermissionSql(database, tracker);
         h.state.policy.allowedGroupUuids =
@@ -620,9 +629,9 @@ test.each(['deleted', 'empty', 'non-member'])(
     },
 );
 
-test('keeps the full managed refusal and activity record', async () => {
+test('keeps the full restricted refusal and activity record', async () => {
     const h = setupPermissionSql(database, tracker);
-    h.state.policy.mode = 'managed';
+    h.state.policy.allowedCapabilities ??= Object.values(AgentCapability);
     h.state.policy.allowedGroupUuids = [];
     const error = await h.service
         .assertOperation(h.operation)
@@ -700,7 +709,7 @@ test('keeps the full managed refusal and activity record', async () => {
 
 test('copies and freezes the capability list while the next handle sees revocation', async () => {
     const h = setupPermissionSql(database, tracker);
-    h.state.policy.mode = 'managed';
+    h.state.policy.allowedCapabilities ??= Object.values(AgentCapability);
     h.state.policy.allowedCapabilities = [AgentCapability.RawSql];
     const request = await h.service.loadRequest(h.operation.organizationUuid);
     expect(Object.isFrozen(request.policy?.allowedCapabilities)).toBe(true);
@@ -733,7 +742,7 @@ test.each([
     'raw historical lists never refuse %s %s on %s',
     async (kind, key, surface) => {
         const h = setupPermissionSql(database, tracker);
-        h.state.policy.mode = 'managed';
+        h.state.policy.allowedCapabilities ??= Object.values(AgentCapability);
         h.state.policy.allowedGroupUuids = null;
         h.state.allowedUserUuids = ['excluded-person'];
         h.state.allowedProjectUuids = ['excluded-project'];

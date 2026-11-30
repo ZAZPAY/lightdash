@@ -1,5 +1,4 @@
 import {
-    AGENT_CAPABILITY_SCOPES,
     AgentCapability,
     DeploySessionStatus,
     ProjectMemberRole,
@@ -30,6 +29,7 @@ import {
     deployRows,
     personHeaders,
     refused,
+    refusedDeploy,
 } from './deploySessionFixture.mock';
 import { mainDeploySql } from './deploySessionSql.mock';
 
@@ -539,9 +539,7 @@ it.each(['one-shot PUT /deploy', 'start POST /deploy'])(
                 },
                 route.startsWith('one-shot') ? 'PUT' : 'POST',
             ),
-        ).toEqual(
-            refused('User does not have permission to deploy to this project'),
-        );
+        ).toEqual(refusedDeploy());
         expect(await deployRows(f.database)).toEqual(before);
         expect(await databaseRows(f.database)).toEqual(visibleBefore);
     },
@@ -593,17 +591,13 @@ it.each(['viewer', 'removed'])(
         if (access === 'viewer')
             await membership.update({ role: ProjectMemberRole.VIEWER });
         else await membership.delete();
-        expect(await f.request('')).toEqual(
-            refused('User does not have permission to deploy to this project'),
-        );
+        expect(await f.request('')).toEqual(refusedDeploy());
         await f.batch(uuid, firstExplore, 1);
         await f.batch(uuid, secondExplore, 2);
         const before = await deployRows(f.database);
         const visibleBefore = await databaseRows(f.database);
         const queuedBefore = [...server.queued];
-        expect(await f.request(`/${uuid}/finalize`)).toEqual(
-            refused('User does not have permission to deploy to this project'),
-        );
+        expect(await f.request(`/${uuid}/finalize`)).toEqual(refusedDeploy());
         expect(await deployRows(f.database)).toEqual(before);
         expect(await databaseRows(f.database)).toEqual(visibleBefore);
         expect(await f.projects.getAllExploresFromCache(f.projectUuid)).toEqual(
@@ -824,9 +818,7 @@ it('refuses finalize after the custom role loses manage:DeployProject and permit
     const before = await deployRows(f.database);
     const visibleBefore = await databaseRows(f.database);
     const queuedBefore = [...server.queued];
-    expect(await f.request(`/${uuid}/finalize`)).toEqual(
-        refused('User does not have permission to deploy to this project'),
-    );
+    expect(await f.request(`/${uuid}/finalize`)).toEqual(refusedDeploy());
     expect(await deployRows(f.database)).toEqual(before);
     expect(await databaseRows(f.database)).toEqual(visibleBefore);
     expect(server.queued).toEqual(queuedBefore);
@@ -863,9 +855,7 @@ it('permits preview finalize through manage:DeployProject@self and refuses a non
     const before = await deployRows(f.database);
     expect(
         await httpRequest(server.base, f.route, strangerHeaders, 'POST', {}),
-    ).toEqual(
-        refused('User does not have permission to deploy to this project'),
-    );
+    ).toEqual(refusedDeploy());
     expect(await deployRows(f.database)).toEqual(before);
     const uuid = await f.start();
     await f.batch(uuid, firstExplore, 1);
@@ -911,13 +901,7 @@ it('refuses a connection finalize when its person loses the deploy role without 
         .database('project_memberships')
         .where('user_id', f.user.user_id)
         .update({
-            role_uuid: await customRole(
-                'project',
-                'Agent deployer',
-                capabilities.map(
-                    (capability) => AGENT_CAPABILITY_SCOPES[capability],
-                ),
-            ),
+            role_uuid: await customRole('project', 'Project deployer', []),
         });
     await f.savePolicy({ allowedCapabilities: capabilities });
     const connection = await f.createConnection(capabilities);
@@ -942,56 +926,26 @@ it('refuses a connection finalize when its person loses the deploy role without 
     const before = await deployRows(f.database);
     const visibleBefore = await databaseRows(f.database);
     const queuedBefore = [...server.queued];
-    const finalize = vi.spyOn(
-        server.services.getDeployService(),
-        'finalizeDeploy',
+    const response = await httpRequest(
+        server.base,
+        `${f.route}/${uuid}/finalize`,
+        headers,
+        'POST',
+        {},
     );
-    try {
-        const response = await httpRequest(
-            server.base,
-            `${f.route}/${uuid}/finalize`,
-            headers,
-            'POST',
-            {},
-        );
-        expect(response).toMatchObject({
-            status: 403,
-            body: {
-                status: 'error',
-                error: {
-                    statusCode: 403,
-                    name: 'ForbiddenError',
-                    message:
-                        "Your organization's agent permissions do not allow Deploy and upload. Ask an admin to change Permissions on the Agents page.",
-                    data: {
-                        reason: 'agent_capability_denied',
-                        policyLayer: 'org_ceiling',
-                        capability: 'deploy_upload',
-                    },
-                },
-            },
-        });
-        expect(finalize).not.toHaveBeenCalled();
-        expect(await deployRows(f.database)).toEqual(before);
-        expect(await databaseRows(f.database)).toEqual({
-            ...visibleBefore,
-            agent_action_log: expect.any(Array),
-            agent_connection_grants: expect.any(Array),
-        });
-        expect(
-            await f
-                .database('agent_action_log')
-                .where('organization_uuid', f.organizationUuid),
-        ).toEqual([
-            expect.objectContaining({
-                outcome: 'denied',
-                policy_layer: 'org_ceiling',
-                reason_code: 'agent_capability_denied',
-                capability: 'deploy_upload',
-            }),
-        ]);
-        expect(server.queued).toEqual(queuedBefore);
-    } finally {
-        finalize.mockRestore();
-    }
+    // The policy still allows deploys, so the person's own permissions
+    // refuse this.
+    expect(response).toEqual(refusedDeploy());
+    expect(await deployRows(f.database)).toEqual(before);
+    expect(await databaseRows(f.database)).toEqual({
+        ...visibleBefore,
+        agent_action_log: expect.any(Array),
+        agent_connection_grants: expect.any(Array),
+    });
+    expect(
+        await f
+            .database('agent_action_log')
+            .where('organization_uuid', f.organizationUuid),
+    ).toEqual([]);
+    expect(server.queued).toEqual(queuedBefore);
 });

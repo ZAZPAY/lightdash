@@ -13,6 +13,7 @@ import { useCanEditVerifiedDataApp } from '../hooks/useCanEditDataApp';
 import AppHeaderActions from './AppHeaderActions';
 
 vi.mock('react-router', () => ({
+    useLocation: () => ({ pathname: '/', search: '' }),
     useNavigate: () => vi.fn(),
     useParams: () => ({}),
 }));
@@ -128,6 +129,7 @@ const baseProps = {
     fullscreenToggle: null,
     openUrl: null,
     previewTools: null,
+    askAiButton: null,
     captureThumbnail: null,
     capturePreviewScreenshot: null,
     previewVersion: null,

@@ -398,6 +398,26 @@ describe('mixpanelIntegration run', () => {
         expect(requestOf(send).query).not.toHaveProperty('born_event');
     });
 
+    it("reads the project's event names in one call", async () => {
+        const { send, source } = connect(
+            jsonResponse(['Signed Up', 'Page View']),
+        );
+        const result = await source.run({
+            query: JSON.stringify({ endpoint: 'event_names' }),
+            limit: 100,
+        });
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(requestOf(send)).toMatchObject({
+            path: '/api/query/events/names',
+            query: { project_id: '12345', type: 'general', limit: '5001' },
+        });
+        expect(result.rows).toEqual([
+            { event: 'Signed Up' },
+            { event: 'Page View' },
+        ]);
+        expect(result.hasMoreRows).toBe(false);
+    });
+
     it("reads today's top events", async () => {
         const { send, source } = connect(
             jsonResponse({
@@ -506,7 +526,7 @@ describe('mixpanelIntegration run', () => {
             {
                 request: '/api/query/segmentation?project_id=12345',
                 status: 'error',
-                error: 'Your plan does not allow API calls. Upgrade at mixpanel.com/pricing',
+                error: 'Your plan does not allow API runtime. Upgrade at mixpanel.com/pricing',
                 error_code: 'query_api.request.plan_restricted',
             },
             WarehouseConnectionError,

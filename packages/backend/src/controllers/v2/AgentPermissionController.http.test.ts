@@ -40,7 +40,6 @@ const setup = () => {
         { action: 'manage', subject: 'all' },
     ]);
     const row = {
-        mode: 'managed' as 'managed' | 'legacy',
         version: 2,
         allowed_capabilities: [AgentCapability.Query] as
             | AgentCapability[]
@@ -70,10 +69,15 @@ const setup = () => {
             const version = query.bindings.at(-1);
             if (query.sql.includes('where') && version !== row.version)
                 return [];
-            row.mode = values.mode;
-            row.allowed_capabilities = query.sql.includes('COALESCE')
-                ? (row.allowed_capabilities ?? Object.values(AgentCapability))
-                : values.allowed_capabilities;
+            // A save that omits the capability list leaves it out of the
+            // update, so the stored list stays as it was.
+            if (
+                query.sql
+                    .slice(query.sql.indexOf('do update set'))
+                    .includes('"allowed_capabilities"')
+            ) {
+                row.allowed_capabilities = values.allowed_capabilities;
+            }
             row.allowed_user_uuids = values.allowed_user_uuids;
             row.allowed_project_uuids = values.allowed_project_uuids;
             row.version += 1;
@@ -85,11 +89,9 @@ const setup = () => {
         }),
         featureFlagModel: { get: vi.fn().mockResolvedValue({ enabled: true }) },
         groupsModel: { findUserInGroups: vi.fn() },
-        userModel: { getAgentRoleAssignments: vi.fn() },
         projectModel: { getSummary: vi.fn() },
         resolveResourceProjectUuid: vi.fn(),
         areGroupsAvailable: vi.fn().mockResolvedValue(true),
-        isCustomRolesLicensed: () => false,
         agentActionLogModel: { insert: vi.fn() },
     });
     const app = express();
@@ -180,27 +182,60 @@ test('generated GET, new PUT and reset return the final shape', async () => {
     expect(get.body.results).not.toHaveProperty('allowedProjectUuids');
     expect(get.body.results).not.toHaveProperty('systemRoleMatrix');
     expect(get.body.results).not.toHaveProperty('defaults');
+    expect(get.body.results).not.toHaveProperty('mode');
     const saved = await h.call('PUT', path, {
-        mode: 'managed',
         version: 2,
         allowedCapabilities: [],
     });
     expect(saved.status).toBe(200);
+    expect(saved.body.results).not.toHaveProperty('mode');
     expect(h.row.allowed_capabilities).toEqual([]);
     const reset = await h.call('POST', `${path}/reset`, { version: 3 });
     expect(reset.status).toBe(200);
-    expect(reset.body.results).toMatchObject({
-        mode: 'legacy',
+    expect(reset.body.results).toEqual({
+        version: 4,
         allowedCapabilities: null,
         allowedGroupUuids: ['saved-group'],
     });
+    expect(h.row.allowed_capabilities).toBeNull();
     expect((await h.call('POST', `${path}/reset`)).status).toBe(200);
 });
 
+test('generated PUT removes the restrictions when the capability list is null', async () => {
+    const h = setup();
+    const result = await h.call('PUT', path, {
+        version: 2,
+        allowedCapabilities: null,
+    });
+    expect(result.status).toBe(200);
+    expect(result.body.results).toMatchObject({ allowedCapabilities: null });
+    expect(h.row).toMatchObject({ allowed_capabilities: null });
+});
+
+test.each(['legacy', 'managed', 'invalid'])(
+    'generated PUT ignores the mode %j sent by an old client',
+    async (mode) => {
+        const h = setup();
+        const result = await h.call('PUT', path, {
+            mode,
+            version: 2,
+            allowedCapabilities: [AgentCapability.Export],
+        });
+        expect(result.status).toBe(200);
+        expect(result.body.results).toMatchObject({
+            allowedCapabilities: [AgentCapability.Export],
+        });
+        expect(h.row).toEqual(
+            expect.objectContaining({
+                allowed_capabilities: [AgentCapability.Export],
+            }),
+        );
+        expect(h.row).not.toHaveProperty('mode');
+    },
+);
+
 test.each([
-    { allowedCapabilities: null },
     { allowedCapabilities: ['unknown'] },
-    { mode: 'invalid' },
     { version: -1 },
     { version: 1.5 },
 ])(
@@ -208,7 +243,6 @@ test.each([
     async (invalid) => {
         const h = setup();
         const result = await h.call('PUT', path, {
-            mode: 'managed',
             version: 2,
             ...invalid,
         });
@@ -221,7 +255,6 @@ test.each([
 test('a stale HTTP save is refused and keeps the stored policy', async () => {
     const h = setup();
     const result = await h.call('PUT', path, {
-        mode: 'managed',
         version: 1,
         allowedCapabilities: [],
     });

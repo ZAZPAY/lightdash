@@ -219,6 +219,7 @@ import { type WarehouseConnectionIdentityModel } from '../../models/WarehouseCon
 import { WarehouseConnectionModel } from '../../models/WarehouseConnectionModel/WarehouseConnectionModel';
 import { WarehouseConnectionTablesModel } from '../../models/WarehouseConnectionTablesModel/WarehouseConnectionTablesModel';
 import { DbtBaseProjectAdapter } from '../../projectAdapters/dbtBaseProjectAdapter';
+import { DbtBitBucketProjectAdapter } from '../../projectAdapters/dbtBitBucketProjectAdapter';
 import { GITHUB_APP_NOT_INSTALLED_MESSAGE } from '../../projectAdapters/githubAuthorization';
 import * as projectAdapterModule from '../../projectAdapters/projectAdapter';
 import {
@@ -410,6 +411,7 @@ const projectModel = {
         tokenSource: { getIdToken: vi.fn() },
     }),
     countCachedExploresForDbtSource: vi.fn(async () => 2),
+    findApiSourceExploreNamesByIntegration: vi.fn(async () => []),
     hasExploreNameAllocations: vi.fn(async () => false),
     reconnectSharedSignIn: vi.fn<ProjectModel['reconnectSharedSignIn']>(
         async () => ({ kind: 'skipped' }),
@@ -3011,7 +3013,11 @@ describe('ProjectService', () => {
                     forbiddenAccount,
                     projectWithSensitiveFields.projectUuid,
                 ),
-            ).rejects.toThrow(ForbiddenError);
+            ).rejects.toThrow(
+                new ForbiddenError(
+                    "You can't deploy to this project. You don't have the manage:DeployProject permission on this project. Ask a project admin to give you the Developer role on this project in Project settings → Project access.",
+                ),
+            );
             expect(projectModel.getMergedManifest).not.toHaveBeenCalled();
         });
 
@@ -16462,8 +16468,6 @@ describe('ProjectService', () => {
                     connector: ApiConnectorType.GA4,
                     propertyId: '123',
                 },
-                scannedFields: [],
-                edits: {},
             });
             const channel = `${liveExplore.name}_session_default_channel_group`;
             const liveSource = (
@@ -16539,8 +16543,7 @@ describe('ProjectService', () => {
                         connector: ApiConnectorType.GA4,
                         propertyId: '123',
                     },
-                    scannedFields: [],
-                    edits: {},
+
                     accessRule: { required: { team: ['marketing'] }, any: {} },
                 });
                 vi.mocked(service.getExplore).mockRestore();
@@ -18237,6 +18240,122 @@ describe('ProjectService.resolveCompileAdapter (single-source regression firewal
         expect(warehouseClientFromCredentials).toHaveBeenCalledWith(
             expect.objectContaining({ schema: 'source_schema' }),
             undefined,
+        );
+    });
+
+    it("builds a Bitbucket source's adapter from its username, API token and repository", async () => {
+        const projectService = getMockedProjectService(
+            lightdashConfigWithGoogleOAuthMock,
+        ) as unknown as ProjectServiceInternals;
+        vi.mocked(warehouseClientFromCredentials).mockClear();
+        vi.spyOn(
+            (
+                projectService as unknown as {
+                    warehouseClientFactory: {
+                        toDbtTarget: (...args: unknown[]) => unknown;
+                    };
+                }
+            ).warehouseClientFactory,
+            'toDbtTarget',
+        ).mockReturnValue({
+            kind: 'target',
+            target: { type: 'postgres' },
+            environment: {},
+        });
+
+        const adapter = await projectService.buildSourceAdapter(
+            {
+                type: DbtProjectType.BITBUCKET,
+                username: 'analytics-bot',
+                personal_access_token: 'bitbucket-api-token',
+                repository: 'acme/marketing-dbt',
+                branch: 'main',
+                project_sub_path: '/',
+            },
+            { database: null, schema: 'marketing' },
+            'org-uuid',
+            primary,
+            null,
+            primary.dbtTargetPolicy,
+        );
+
+        expect(adapter).toBeInstanceOf(DbtBitBucketProjectAdapter);
+        expect(
+            (adapter as unknown as { remoteRepositoryUrl: string })
+                .remoteRepositoryUrl,
+        ).toBe(
+            'https://analytics-bot:bitbucket-api-token@bitbucket.org/acme/marketing-dbt.git',
+        );
+        expect(warehouseClientFromCredentials).toHaveBeenCalledWith(
+            expect.objectContaining({ schema: 'marketing' }),
+            undefined,
+        );
+    });
+
+    it("merges a Bitbucket source's manifest with the primary's", async () => {
+        const projectService = getMockedProjectService(
+            lightdashConfigWithGoogleOAuthMock,
+        ) as unknown as ProjectServiceInternals;
+        const bitbucketConnection = {
+            type: DbtProjectType.BITBUCKET,
+            username: 'analytics-bot',
+            personal_access_token: 'bitbucket-api-token',
+            repository: 'acme/marketing-dbt',
+            branch: 'main',
+            project_sub_path: '/',
+        } as const;
+        const fromConfig = vi
+            .spyOn(projectAdapterModule, 'projectAdapterFromConfig')
+            .mockResolvedValueOnce(
+                buildAdapterWithManifest(
+                    buildManifest([
+                        {
+                            uniqueId: 'model.marketing.campaigns',
+                            name: 'campaigns',
+                            packageName: 'marketing',
+                        },
+                    ]),
+                ),
+            );
+
+        const { stagedMergedManifest } =
+            await projectService.buildMergedManifestAdapter({
+                userUuid: 'user-uuid',
+                projectUuid: 'project-uuid',
+                organizationUuid: 'org-uuid',
+                primary: {
+                    ...primary,
+                    adapter: buildAdapterWithManifest(
+                        buildManifest([
+                            {
+                                uniqueId: 'model.pkg_a.orders',
+                                name: 'orders',
+                                packageName: 'pkg_a',
+                            },
+                        ]),
+                    ),
+                },
+                sources: [
+                    {
+                        ...buildSource('marketing_dbt'),
+                        dbtConnection: bitbucketConnection,
+                    },
+                ],
+                manifestFetchAdapters: [],
+            });
+
+        expect(fromConfig.mock.calls[0][0]).toEqual(bitbucketConnection);
+        if (!stagedMergedManifest) {
+            throw new Error('Expected a staged merged manifest');
+        }
+        const merged = JSON.parse(
+            gunzipSync(stagedMergedManifest).toString('utf8'),
+        ) as DbtManifest;
+        expect(Object.keys(merged.nodes)).toEqual(
+            expect.arrayContaining([
+                'model.pkg_a.orders',
+                'model.marketing.campaigns',
+            ]),
         );
     });
 
@@ -23287,8 +23406,6 @@ describe('ProjectService.compileQueryForResponse', () => {
             sourceName: 'ga4_03386598',
             name: 'Marketing site',
             apiSource: { connector: ApiConnectorType.GA4, propertyId: '123' },
-            scannedFields: [],
-            edits: {},
         });
         const liveArgs = (caller: Account) => ({
             ...compileArgs(caller),

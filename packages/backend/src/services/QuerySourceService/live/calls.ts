@@ -5,12 +5,13 @@ import {
     type LiveSourceErrorCode,
     type QueryExecutionContext,
 } from '@lightdash/common';
+import { getLiveHttpError, parseRetryAfterSeconds } from './httpErrors';
 import type { LiveQueryOutcome } from './query/outcome';
 import type {
-    LiveCalls,
     LiveHttpRequest,
     LiveHttpResponse,
     LiveIntegration,
+    LiveRuntime,
 } from './types';
 
 /** Sends a request with the connection's credentials attached, so integrations never hold them. */
@@ -19,20 +20,6 @@ export type LiveTransport = (
 ) => Promise<LiveHttpResponse>;
 
 const isOk = (status: number) => status >= 200 && status < 300;
-
-/** `Retry-After` as seconds from now: a number of seconds, or an HTTP date. */
-export const parseRetryAfterSeconds = (
-    value: string | undefined,
-    now: Date,
-): number | null => {
-    if (!value) return null;
-    const trimmed = value.trim();
-    if (/^\d+$/.test(trimmed)) return Number(trimmed);
-    const date = Date.parse(trimmed);
-    return Number.isNaN(date)
-        ? null
-        : Math.max(0, Math.ceil((date - now.getTime()) / 1_000));
-};
 
 /**
  * Whether a response says the integration is limiting calls, and until when.
@@ -47,7 +34,7 @@ export const readLiveRateLimit = (
     now: Date,
 ): { resumesAt: Date | null } | null => {
     if (isOk(response.status)) return null;
-    const error = integration.toError(response, settings);
+    const error = getLiveHttpError(integration, response, settings);
     const isRateLimit =
         error instanceof TooManyRequestsError || response.status === 429;
     if (!isRateLimit) return null;
@@ -66,15 +53,15 @@ export const readLiveRateLimit = (
 };
 
 /** The calls an integration's `run` and scan make over one connection's transport. */
-export const createLiveCalls = (
+export const createLiveRuntime = (
     integration: LiveIntegration,
     settings: ExternalConnectionApiSource,
     transport: LiveTransport,
-): LiveCalls => {
+): LiveRuntime => {
     const send = async (request: LiveHttpRequest) => {
         const response = await transport(request);
         if (!isOk(response.status)) {
-            throw integration.toError(response, settings);
+            throw getLiveHttpError(integration, response, settings);
         }
         return response;
     };
@@ -142,7 +129,7 @@ export type MeteredLiveSource = {
     integration: LiveIntegration;
     settings: ExternalConnectionApiSource;
     cache: LiveCachePolicy;
-    calls: LiveCalls;
+    runtime: LiveRuntime;
     usage(): LiveCallUsage;
     /** Logs the finished query against its connection; never throws. */
     logCall(call: LiveQueryCall): Promise<void>;

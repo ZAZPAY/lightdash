@@ -11,7 +11,6 @@ export enum FeatureFlags {
      * Snowflake agent sign-in. Off by default; organization scope; no handler.
      */
     AgentIdentity = 'agent-identity',
-    OAuthScopeEnforcement = 'oauth-scope-enforcement',
 
     MultiConnectionProjects = 'multi-connection-projects',
     /**
@@ -290,6 +289,16 @@ export enum FeatureFlags {
      * @lightdash/sdk < 3.245.0 (first with PR #32548): older SDKs crash the whole embed.
      */
     ComposerCharts = 'composer-charts',
+    /**
+     * Off by default: the top navbar is replaced by a left sidebar. Frontend
+     * only, so user and organization overrides both apply.
+     */
+    LeftNavigation = 'left-navigation',
+    /**
+     * Org-scoped, on until turned off: Hydra, the live integration with
+     * seeded data, can be added, queried and synced.
+     */
+    LiveSourceHydra = 'live-source-hydra',
 }
 
 export type FeatureFlag = {

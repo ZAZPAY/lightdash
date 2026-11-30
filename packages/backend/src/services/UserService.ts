@@ -34,6 +34,7 @@ import {
     getUserAvatarUrl,
     hasInviteCode,
     hasProperty,
+    InvalidUser,
     InviteLink,
     InviteLinkPurpose,
     InviteLinkWithAuthenticationOptions,
@@ -163,7 +164,7 @@ import {
     validateOrganizationScopesCanBeGranted,
 } from '../utils/organizationRolePermissions';
 import { processAvatarImage } from '../utils/processAvatarImage';
-import { assertHumanManagedMutation } from './AgentPermissionService/assertHumanManagedMutation';
+import { assertHumanOnlyMutation } from './AgentPermissionService/assertHumanOnlyMutation';
 import {
     type ResolvedSnowflakeAgentClient,
     type SnowflakeAgentClientResolver,
@@ -171,6 +172,10 @@ import {
 import { BaseService } from './BaseService';
 import { type InviteRenewalAuthorization } from './InviteRenewalAuthorization';
 import { getOrganizationSettingsInstanceDefaults } from './OrganizationSettingsService/getInstanceDefaults';
+import {
+    getSessionMaxLifetimeHours,
+    isSessionPastMaxLifetime,
+} from './OrganizationSettingsService/SessionLifetimePolicy';
 import { resolvePersonalCredentialPolicy } from './WarehouseClientFactory/personalCredentialPolicy';
 
 const AWS_SSO_DEVICE_GRANT_TYPE =
@@ -797,7 +802,7 @@ export class UserService extends BaseService {
         ) {
             throw new ForbiddenError();
         }
-        await assertHumanManagedMutation({
+        await assertHumanOnlyMutation({
             organizationUuid,
             ability: user.ability,
             oauth: false,
@@ -2368,7 +2373,7 @@ export class UserService extends BaseService {
             throw new AuthorizationError();
         }
         const {
-            data: { user, personalAccessToken },
+            data: { user, personalAccessToken, cliOAuthPatCompat },
             cacheHit,
         } = results;
         if (!user.isActive) {
@@ -2399,7 +2404,11 @@ export class UserService extends BaseService {
             user.userUuid,
             LocalIssuerTypes.API_TOKEN,
         );
-        const userWithOrganization: SessionUser = { ...user, ...organization };
+        const userWithOrganization: SessionUser = {
+            ...user,
+            ...organization,
+            personalAccessToken: { cliOAuthPatCompat },
+        };
 
         const now = new Date();
         if (
@@ -2852,7 +2861,7 @@ export class UserService extends BaseService {
     }
 
     async joinOrg(user: SessionUser, orgUuid: string): Promise<void> {
-        await assertHumanManagedMutation({
+        await assertHumanOnlyMutation({
             organizationUuid: orgUuid,
             ability: user.ability,
             oauth: false,
@@ -3136,6 +3145,16 @@ export class UserService extends BaseService {
 
         const auditedAbility = this.createAuditedAbility(sessionUser);
 
+        const restoredProjectUuids =
+            await this.projectModel.restoreMissingDefaultUserSpacesParents(
+                sessionUser.organizationUuid,
+            );
+        if (restoredProjectUuids.length > 0) {
+            Logger.warn(
+                `Recreated missing "Default User Spaces" folder in projects: ${restoredProjectUuids.join(', ')}`,
+            );
+        }
+
         const projects =
             await this.projectModel.getProjectsWithDefaultUserSpaces(
                 sessionUser.organizationUuid,
@@ -3195,6 +3214,38 @@ export class UserService extends BaseService {
         );
     }
 
+    // Ends a session once it outlives the org's maximum session length.
+    private async assertSessionWithinMaxLifetime(passportUser: {
+        id: string;
+        organization: string;
+        loginAt?: number;
+    }): Promise<void> {
+        if (
+            !passportUser.organization ||
+            !this.lightdashConfig.license.licenseKey
+        ) {
+            return;
+        }
+        const maxLifetimeHours = await getSessionMaxLifetimeHours(
+            this.organizationSettingsModel,
+            passportUser.organization,
+        );
+        if (
+            isSessionPastMaxLifetime({
+                loginAt: passportUser.loginAt ?? null,
+                maxLifetimeHours,
+                now: Date.now(),
+            })
+        ) {
+            this.logger.info(
+                `Session for user ${passportUser.id} exceeded the ${maxLifetimeHours}h maximum session length of organization ${passportUser.organization}`,
+            );
+            throw new InvalidUser(
+                'Your session has reached the maximum length set by your organization. Sign in again.',
+            );
+        }
+    }
+
     /**
      * Resolves the session user, handling impersonation if active.
      * When impersonation is active, validates that the admin still has
@@ -3203,7 +3254,7 @@ export class UserService extends BaseService {
      * session is no longer valid.
      */
     async resolveSessionUser(
-        passportUser: { id: string; organization: string },
+        passportUser: { id: string; organization: string; loginAt?: number },
         impersonation:
             | {
                   adminUserUuid: string;
@@ -3217,6 +3268,7 @@ export class UserService extends BaseService {
             | undefined,
         clearImpersonation: () => void,
     ): Promise<SessionUser> {
+        await this.assertSessionWithinMaxLifetime(passportUser);
         const requestUser = await this.findSessionUser(passportUser);
 
         if (!impersonation) {

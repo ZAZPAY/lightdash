@@ -3,7 +3,6 @@ import {
     AgentCapability,
     AiAccessRefusalReason,
     FeatureFlags,
-    OrganizationMemberRole,
     QueryExecutionContext,
     QueryHistoryStatus,
     QuerySourceType,
@@ -57,14 +56,14 @@ const sqlQuery: SourceQuery = {
 };
 
 const setup = (
-    mode: 'off' | 'legacy' | 'managed' = 'managed',
+    mode: 'off' | 'unrestricted' | 'restricted' = 'restricted',
     account: Account = buildAccount(),
 ) => {
     const organizationUuid = account.organization.organizationUuid!;
     const policy: AgentCapabilityPolicy = {
-        mode: mode === 'off' ? 'managed' : mode,
         version: 1,
-        allowedCapabilities: [AgentCapability.Query],
+        allowedCapabilities:
+            mode === 'unrestricted' ? null : [AgentCapability.Query],
         allowedGroupUuids: null,
     };
     const featureFlagModel = {
@@ -92,16 +91,12 @@ const setup = (
                         : policy.allowedGroupUuids.length > 0,
             })),
             save: vi.fn(),
-        },
-        userModel: {
-            getAgentRoleAssignments: vi.fn().mockResolvedValue({
-                systemRoles: [OrganizationMemberRole.DEVELOPER],
-                customRoles: [],
-            }),
+            getProjectPolicies: vi.fn().mockResolvedValue([]),
+            saveProjectPolicy: vi.fn(),
+            deleteProjectPolicy: vi.fn(),
         },
         groupsModel,
         areGroupsAvailable: vi.fn().mockResolvedValue(true),
-        isCustomRolesLicensed: () => false,
 
         resolveResourceProjectUuid: vi.fn().mockResolvedValue(projectUuid),
         agentActionLogModel: { insert: vi.fn() },
@@ -147,6 +142,9 @@ const setup = (
         agentPermissionService: permissions,
         asyncQueryService,
         lightdashConfig: { ai: { copilot: { maxQueryLimit: 100 } } },
+        featureFlagModel: {
+            getDisabledLiveIntegrations: vi.fn().mockResolvedValue(new Set()),
+        },
     } as unknown as ConstructorParameters<typeof AiAgentToolsService>[0]);
     const composer = (surface: AgentActorSurface, queries: SourceQuery[]) => {
         const runtimeAccount =
@@ -329,7 +327,7 @@ describe('OAuth REST source dispatch', () => {
         expect(projectService.getWarehouseTables).toHaveBeenCalledOnce();
     });
 
-    it.each(['off', 'legacy'] as const)(
+    it.each(['off', 'unrestricted'] as const)(
         '%s leaves SQL dispatch unchanged',
         async (mode) => {
             const { controller, request, asyncQueryService } = setup(mode);
@@ -396,7 +394,7 @@ describe.each(['pat', 'service-account', 'oauth'] as const)(
                 request,
                 asyncQueryService,
                 projectService,
-            } = setup('managed', account);
+            } = setup('restricted', account);
             const scan = () =>
                 agentExecutionContext.run(
                     createAgentExecutionContext({
@@ -449,7 +447,7 @@ describe.each(['pat', 'service-account', 'oauth'] as const)(
 test.each([AgentActorSurface.MCP, AgentActorSurface.IN_APP_AGENT])(
     'legacy group admission protects %s composer before dispatch',
     async (surface) => {
-        const h = setup('legacy');
+        const h = setup('unrestricted');
         h.policy.allowedGroupUuids = ['group'];
         await expect(
             h.composer(surface, [semanticQuery, sqlQuery]),
@@ -469,7 +467,7 @@ test.each([AgentActorSurface.MCP, AgentActorSurface.IN_APP_AGENT])(
 );
 
 test('legacy group admission protects OAuth source dispatch and scans', async () => {
-    const h = setup('legacy');
+    const h = setup('unrestricted');
     h.policy.allowedGroupUuids = ['group'];
     await expect(
         h.controller.executeSourceQueries(
@@ -501,7 +499,7 @@ afterAll(async () => admissionDatabase.destroy());
 test.each(['scan', 'dispatch', 'semantic'] as const)(
     'SQL admission shares the query-source %s gate',
     async (surface) => {
-        const h = setup('legacy');
+        const h = setup('unrestricted');
         const sql = setupPermissionSql(
             admissionDatabase,
             admissionTracker,
@@ -564,7 +562,7 @@ test.each([
     },
 );
 
-describe.each(['off', 'managed'] as const)(
+describe.each(['off', 'restricted'] as const)(
     'ordinary REST queries with flag mode %s',
     (mode) => {
         test.each(['session', 'pat', 'service-account'] as const)(

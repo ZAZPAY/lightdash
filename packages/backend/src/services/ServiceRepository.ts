@@ -112,6 +112,7 @@ import { RolesService } from './RolesService/RolesService';
 import { SavedChartService } from './SavedChartsService/SavedChartService';
 import { SavedSqlService } from './SavedSqlService/SavedSqlService';
 import { SchedulerService } from './SchedulerService/SchedulerService';
+import { notifySheetsFailure } from './SchedulerService/SheetsFailureNotifications';
 import { SearchService } from './SearchService/SearchService';
 import { ShareService } from './ShareService/ShareService';
 import { SlackIntegrationService } from './SlackIntegrationService/SlackIntegrationService';
@@ -235,6 +236,7 @@ interface ServiceManifest {
     homepageRecommendedActionSkipsService: unknown;
     semanticStudioService: unknown;
     semanticStudioCheckoutService: unknown;
+    semanticStudioChatService: unknown;
     incrementalDbtCompileService: unknown;
     aiAgentReviewNotificationService: unknown;
     writebackPreviewService: unknown;
@@ -262,6 +264,7 @@ interface ServiceManifest {
     projectContextService: unknown;
     roadmapService: unknown;
     billingService: unknown;
+    securityContactsService: unknown;
     scimService: unknown;
     releaseHighlightsService: unknown;
     supportService: unknown;
@@ -1013,6 +1016,7 @@ export class ServiceRepository
                     analytics: this.context.lightdashAnalytics,
                     personalAccessTokenModel:
                         this.models.getPersonalAccessTokenModel(),
+                    featureFlagModel: this.models.getFeatureFlagModel(),
                 }),
         );
     }
@@ -1161,12 +1165,9 @@ export class ServiceRepository
                                     .valid,
                         }),
                     groupsModel: this.models.getGroupsModel(),
-                    isCustomRolesLicensed: () =>
-                        this.getLicenseService().getLicenseStatus().valid,
                     featureFlagModel: this.models.getFeatureFlagModel(),
                     agentCapabilityPolicyModel:
                         this.models.getAgentCapabilityPolicyModel(),
-                    userModel: this.models.getUserModel(),
                     projectModel: this.models.getProjectModel(),
                     agentActionLogModel: this.models.getAgentActionLogModel(),
                 }),
@@ -1547,6 +1548,24 @@ export class ServiceRepository
             'schedulerService',
             () =>
                 new SchedulerService({
+                    sendSheetsNotice: (notice, channel) =>
+                        notifySheetsFailure(
+                            {
+                                notificationsModel:
+                                    this.models.getNotificationsModel(),
+                                serviceAccountModel: this.providers
+                                    .serviceAccountService
+                                    ? this.models.getServiceAccountModel<ServiceAccountModel>()
+                                    : undefined,
+                                organizationMemberProfileModel:
+                                    this.models.getOrganizationMemberProfileModel(),
+                                emailModel: this.models.getEmailModel(),
+                                slackClient: this.clients.getSlackClient(),
+                                emailClient: this.clients.getEmailClient(),
+                            },
+                            notice,
+                            channel,
+                        ),
                     lightdashConfig: this.context.lightdashConfig,
                     analytics: this.context.lightdashAnalytics,
                     schedulerModel: this.models.getSchedulerModel(),
@@ -1563,6 +1582,16 @@ export class ServiceRepository
                     userService: this.getUserService(),
                     jobModel: this.models.getJobModel(),
                     spacePermissionService: this.getSpacePermissionService(),
+                    // Resolved per call: AppGenerateService is EE-only and
+                    // resolving it eagerly here could cycle.
+                    getAppVersionDataReferences: this.providers
+                        .appGenerateService
+                        ? (appUuid, version) =>
+                              this.getAppGenerateService<AppGenerateService>().getVersionDataReferences(
+                                  appUuid,
+                                  version,
+                              )
+                        : undefined,
                 }),
         );
     }
@@ -1579,6 +1608,7 @@ export class ServiceRepository
                     spaceModel: this.models.getSpaceModel(),
                     userAttributesModel: this.models.getUserAttributesModel(),
                     spacePermissionService: this.getSpacePermissionService(),
+                    featureFlagModel: this.models.getFeatureFlagModel(),
                     // Only wired when EE license is active. Core builds get
                     // undefined and SearchService drops data apps from results.
                     appGenerateService: this.providers.appGenerateService
@@ -1960,6 +1990,7 @@ export class ServiceRepository
                     spaceModel: this.models.getSpaceModel(),
                     tagsModel: this.models.getTagsModel(),
                     spacePermissionService: this.getSpacePermissionService(),
+                    featureFlagModel: this.models.getFeatureFlagModel(),
                 }),
         );
     }
@@ -2037,10 +2068,13 @@ export class ServiceRepository
                     appModel: this.models.getAppModel(),
                     dashboardModel: this.models.getDashboardModel(),
                     featureFlagModel: this.models.getFeatureFlagModel(),
+                    projectParametersModel:
+                        this.models.getProjectParametersModel(),
                     spacePermissionService: this.getSpacePermissionService(),
                     queryHistoryModel: this.models.getQueryHistoryModel(),
                     getQuerySourceService: () => this.getQuerySourceService(),
                     getAsyncQueryService: () => this.getAsyncQueryService(),
+                    lightdashConfig: this.context.lightdashConfig,
                 }),
         );
     }
@@ -2118,6 +2152,8 @@ export class ServiceRepository
                     appGenerateService: this.providers.appGenerateService
                         ? this.getAppGenerateService<AppGenerateService>()
                         : undefined,
+                    featureFlagModel: this.models.getFeatureFlagModel(),
+                    composerChartService: this.getComposerChartService(),
                 }),
         );
     }
@@ -2228,6 +2264,12 @@ export class ServiceRepository
         return this.getService('billingService');
     }
 
+    public getSecurityContactsService<
+        SecurityContactsServiceImplT,
+    >(): SecurityContactsServiceImplT {
+        return this.getService('securityContactsService');
+    }
+
     public getEmbedService<EmbedServiceImplT>(): EmbedServiceImplT {
         return this.getService('embedService');
     }
@@ -2270,6 +2312,12 @@ export class ServiceRepository
         SemanticStudioCheckoutServiceImplT,
     >(): SemanticStudioCheckoutServiceImplT {
         return this.getService('semanticStudioCheckoutService');
+    }
+
+    public getSemanticStudioChatService<
+        SemanticStudioChatServiceImplT,
+    >(): SemanticStudioChatServiceImplT {
+        return this.getService('semanticStudioChatService');
     }
 
     public getIncrementalDbtCompileService<

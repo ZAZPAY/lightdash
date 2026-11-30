@@ -16,25 +16,20 @@ import { useMediaQuery } from '@mantine/hooks';
 import {
     IconArrowBackUp,
     IconArrowDownLeft,
-    IconBrandSlack,
-    IconChartBar,
-    IconChartRadar,
     IconChevronRight,
     IconCircleCheckFilled,
-    IconDatabase,
-    IconGitBranch,
-    IconLayersLinked,
     IconListCheck,
-    IconPalette,
-    IconPlugConnected,
-    IconUsers,
     IconX,
-    type Icon,
 } from '@tabler/icons-react';
-import { useEffect, useRef, type FC, type ReactNode } from 'react';
+import { type FC, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { AI_NAME } from '../../../../../components/common/aiName';
+import { useIsLeftNavigationShown } from '../../../../../components/AppSidebar/useIsLeftNavigationShown';
 import MantineIcon from '../../../../../components/common/MantineIcon';
+import {
+    describeLiveSources,
+    shortLiveSourceLabel,
+} from '../../../../../features/externalConnections/liveSources/enabledLiveSources';
+import { getLiveSource } from '../../../../../features/externalConnections/liveSources/liveSourceCatalog';
 import useTracking from '../../../../../providers/Tracking/useTracking';
 import { EventName } from '../../../../../types/Events';
 import { HomepageTour } from '../../onboarding';
@@ -47,77 +42,24 @@ import {
     isSkippableRow,
     type SetupGuideChoice,
     type SetupGuideRow,
-    type SetupGuideRowId,
     type SetupGuideSection,
 } from './setupGuideModel';
+import { ROW_COPY } from './setupGuideRowCopy';
 import { ChoiceArt, StepArt } from './StepArt';
 import { useCanAiAnswer } from './useCanAiAnswer';
 import { useSetupGuide } from './useSetupGuide';
+import {
+    rowProperties,
+    useSetupGuideRowActions,
+    useTrackSetupGuideImpression,
+} from './useSetupGuideRowActions';
 import { YourData } from './YourData';
-
-const ROW_COPY: Record<
-    SetupGuideRowId,
-    { icon: Icon; pitch: string; time: string }
-> = {
-    warehouse: {
-        icon: IconDatabase,
-        pitch: 'Add your own tables so charts and answers can use them.',
-        time: '3 min',
-    },
-    'app-data': {
-        icon: IconPlugConnected,
-        pitch: 'Query PostHog or GA4 next to your warehouse metrics.',
-        time: '2 min',
-    },
-    'semantic-layer': {
-        icon: IconLayersLinked,
-        pitch: 'Define revenue once and reuse it in charts and answers.',
-        time: '5 min',
-    },
-    'first-chart': {
-        icon: IconChartBar,
-        pitch: `Ask ${AI_NAME}, or pick a table and build it yourself.`,
-        time: '2 min',
-    },
-    'chart-types': {
-        icon: IconChartRadar,
-        pitch: 'Heatmaps, radar charts and more, installed from the chart library.',
-        time: '1 min',
-    },
-    'source-control': {
-        icon: IconGitBranch,
-        pitch: 'Keep your models in Git and review changes as pull requests.',
-        time: '3 min',
-    },
-    brand: {
-        icon: IconPalette,
-        pitch: 'Use your colors and logo in charts and dashboards.',
-        time: '1 min',
-    },
-    slack: {
-        icon: IconBrandSlack,
-        pitch: `Tag @${AI_NAME} in any channel and get answers in the thread.`,
-        time: '1 min',
-    },
-    'invite-team': {
-        icon: IconUsers,
-        pitch: 'Give teammates access so they can ask their own questions.',
-        time: '1 min',
-    },
-};
 
 const isAskChoice = (choice: SetupGuideChoice) => choice.kind === 'ask';
 
-const rowProperties = (row: SetupGuideRow, projectUuid: string) => ({
-    surface: 'setup_guide' as const,
-    projectId: projectUuid,
-    rowId: row.id,
-    actionKey: row.actionKey,
-});
-
 type RowHandlers = {
-    // Ask rows fill the composer on this page instead of leaving it
-    onAsk: () => void;
+    // Fills the composer where the page has one; null lets ask rows navigate
+    onAsk: (() => void) | null;
     onSkip: (row: SetupGuideRow) => void;
     onRestore: (row: SetupGuideRow) => void;
 };
@@ -174,9 +116,15 @@ const RowStatus: FC<{ row: SetupGuideRow }> = ({ row }) => {
     return null;
 };
 
+type PreviewPlacement = {
+    // A preview portalled out of a popover counts as a click outside it
+    isPreviewWithinPortal: boolean;
+};
+
 const GuideRow: FC<
-    { row: SetupGuideRow; projectUuid: string } & RowHandlers
-> = ({ row, projectUuid, ...handlers }) => {
+    { row: SetupGuideRow; projectUuid: string } & RowHandlers & PreviewPlacement
+> = ({ row, projectUuid, isPreviewWithinPortal, ...handlers }) => {
+    const { onAsk } = handlers;
     const { track } = useTracking();
     const theme = useMantineTheme();
     // The preview needs hover and room beside the dock; the row link still acts without it
@@ -196,6 +144,17 @@ const GuideRow: FC<
             },
         });
     const copy = ROW_COPY[row.id];
+    const liveConnectors =
+        row.preview?.kind === 'live-sources' ? row.preview.connectors : [];
+    const pitch =
+        liveConnectors.length > 0
+            ? `Query ${describeLiveSources(
+                  liveConnectors.map((connector) =>
+                      shortLiveSourceLabel(getLiveSource(connector).label),
+                  ),
+                  { conjunction: 'or' },
+              )} next to your warehouse metrics.`
+            : copy.pitch;
     const content: ReactNode = (
         <>
             <Box className={classes.rowIcon}>
@@ -217,6 +176,7 @@ const GuideRow: FC<
     return (
         <HoverCard
             disabled={!canPreview}
+            withinPortal={isPreviewWithinPortal}
             position="right-start"
             offset={24}
             width={
@@ -238,10 +198,10 @@ const GuideRow: FC<
                             to={action.to}
                             className={classes.rowLink}
                             onClick={(event) => {
-                                if (row.choices.some(isAskChoice)) {
+                                if (onAsk && row.choices.some(isAskChoice)) {
                                     event.preventDefault();
                                     trackClick('ask', null);
-                                    handlers.onAsk();
+                                    onAsk();
                                     return;
                                 }
                                 trackClick(null, action.to);
@@ -274,13 +234,13 @@ const GuideRow: FC<
                                     to={choice.to}
                                     className={classes.choice}
                                     onClick={(event) => {
-                                        if (!isAskChoice(choice)) {
+                                        if (!onAsk || !isAskChoice(choice)) {
                                             trackClick(choice.kind, choice.to);
                                             return;
                                         }
                                         event.preventDefault();
                                         trackClick(choice.kind, null);
-                                        handlers.onAsk();
+                                        onAsk();
                                     }}
                                 >
                                     <ChoiceArt kind={choice.kind} />
@@ -307,19 +267,65 @@ const GuideRow: FC<
                                     : copy.time
                             }
                             size="lg"
+                            liveConnectors={liveConnectors}
                         />
                         <Box p="sm">
                             <Text fz="sm" fw={600}>
                                 {row.title}
                             </Text>
                             <Text fz="xs" c="dimmed">
-                                {row.evidence?.text ?? copy.pitch}
+                                {row.evidence?.text ?? pitch}
                             </Text>
                         </Box>
                     </>
                 )}
             </HoverCard.Dropdown>
         </HoverCard>
+    );
+};
+
+type SetupGuideChecklistProps = {
+    projectUuid: string;
+    rows: SetupGuideRow[];
+} & RowHandlers &
+    PreviewPlacement;
+
+/** Progress segments over every step: done first, then open, then skipped */
+export const SetupGuideChecklist: FC<SetupGuideChecklistProps> = ({
+    projectUuid,
+    rows,
+    ...rowProps
+}) => {
+    const { completed, total } = countProgress(rows);
+    const orderedRows = [
+        ...rows.filter((row) => isCompletedStatus(row.status)),
+        ...rows.filter(
+            (row) => !isCompletedStatus(row.status) && row.status !== 'skipped',
+        ),
+        ...rows.filter((row) => row.status === 'skipped'),
+    ];
+    return (
+        <>
+            <Box className={classes.segments} aria-hidden>
+                {Array.from({ length: total }, (_, index) => (
+                    <Box
+                        key={index}
+                        className={classes.segment}
+                        data-done={index < completed}
+                    />
+                ))}
+            </Box>
+            <Box component="ul" className={classes.rows}>
+                {orderedRows.map((row) => (
+                    <GuideRow
+                        key={row.id}
+                        row={row}
+                        projectUuid={projectUuid}
+                        {...rowProps}
+                    />
+                ))}
+            </Box>
+        </>
     );
 };
 
@@ -338,41 +344,26 @@ export const SetupGuideView: FC<SetupGuideViewProps> = ({
     onMinimizedChange,
     ...handlers
 }) => {
-    const { track } = useTracking();
     const rows = sections.flatMap((section) => section.rows);
     const { completed, total } = countProgress(rows);
     // Skipped rows are out of the total, so this means nothing is left to do
     const isHidden = completed === total;
-    const hasTrackedImpression = useRef(false);
-    useEffect(() => {
-        if (isHidden || hasTrackedImpression.current) return;
-        hasTrackedImpression.current = true;
-        track({
-            name: EventName.HOMEPAGE_RECOMMENDED_ACTION_IMPRESSION,
-            properties: {
-                surface: 'setup_guide',
-                projectId: projectUuid,
-                rowId: null,
-                actionKey: null,
-                choice: null,
-                completedCount: completed,
-                totalCount: total,
-                isMinimized,
-            },
-        });
-    }, [isHidden, track, projectUuid, completed, total, isMinimized]);
+    useTrackSetupGuideImpression({
+        projectUuid,
+        isShown: !isHidden,
+        completed,
+        total,
+        isMinimized,
+    });
     if (isHidden) return null;
-    // Done steps lead, then what is left, then skipped steps at the bottom
-    const orderedRows = [
-        ...rows.filter((row) => isCompletedStatus(row.status)),
-        ...rows.filter(
-            (row) => !isCompletedStatus(row.status) && row.status !== 'skipped',
-        ),
-        ...rows.filter((row) => row.status === 'skipped'),
-    ];
     return (
         <Affix
-            position={{ bottom: 16, left: 16 }}
+            // Stays in the page so it can clear the left sidebar's width.
+            withinPortal={false}
+            position={{
+                bottom: 16,
+                left: 'calc(var(--app-shell-navbar-offset, 0px) + 16px)',
+            }}
             zIndex={getDefaultZIndex('app')}
         >
             {isMinimized ? (
@@ -412,25 +403,12 @@ export const SetupGuideView: FC<SetupGuideViewProps> = ({
                             </ActionIcon>
                         </Tooltip>
                     </Group>
-                    <Box className={classes.segments} aria-hidden>
-                        {Array.from({ length: total }, (_, index) => (
-                            <Box
-                                key={index}
-                                className={classes.segment}
-                                data-done={index < completed}
-                            />
-                        ))}
-                    </Box>
-                    <Box component="ul" className={classes.rows}>
-                        {orderedRows.map((row) => (
-                            <GuideRow
-                                key={row.id}
-                                row={row}
-                                projectUuid={projectUuid}
-                                {...handlers}
-                            />
-                        ))}
-                    </Box>
+                    <SetupGuideChecklist
+                        projectUuid={projectUuid}
+                        rows={rows}
+                        isPreviewWithinPortal
+                        {...handlers}
+                    />
                 </Paper>
             )}
         </Affix>
@@ -443,9 +421,11 @@ export const SetupGuide: FC<{
     onAsk: () => void;
     withTour: boolean;
 }> = ({ projectUuid, actions, onAsk, withTour }) => {
-    const { track } = useTracking();
     const guide = useSetupGuide(projectUuid, actions);
+    const rowActions = useSetupGuideRowActions(projectUuid, guide);
     const aiAnswer = useCanAiAnswer(projectUuid, actions);
+    // With the sidebar on screen the checklist lives there, on every page
+    const isLeftNavigationShown = useIsLeftNavigationShown();
     if (guide.isLoading) return <Skeleton h={120} radius="md" />;
     if (!guide.isEligible) return null;
     return (
@@ -456,41 +436,16 @@ export const SetupGuide: FC<{
                 guide={guide}
                 onAsk={onAsk}
             />
-            <SetupGuideView
-                projectUuid={projectUuid}
-                sections={guide.sections}
-                isMinimized={guide.isDismissed}
-                onMinimizedChange={guide.setIsDismissed}
-                onAsk={onAsk}
-                onSkip={(row) => {
-                    if (row.actionKey) {
-                        guide.skipAction(row.actionKey);
-                    } else {
-                        guide.skipRow(row.id);
-                    }
-                    track({
-                        name: EventName.HOMEPAGE_RECOMMENDED_ACTION_SKIPPED,
-                        properties: {
-                            ...rowProperties(row, projectUuid),
-                            choice: null,
-                        },
-                    });
-                }}
-                onRestore={(row) => {
-                    if (row.actionKey) {
-                        guide.restoreAction(row.actionKey);
-                    } else {
-                        guide.restoreRow(row.id);
-                    }
-                    track({
-                        name: EventName.HOMEPAGE_RECOMMENDED_ACTION_RESTORED,
-                        properties: {
-                            ...rowProperties(row, projectUuid),
-                            choice: null,
-                        },
-                    });
-                }}
-            />
+            {!isLeftNavigationShown && (
+                <SetupGuideView
+                    projectUuid={projectUuid}
+                    sections={guide.sections}
+                    isMinimized={guide.isDismissed}
+                    onMinimizedChange={guide.setIsDismissed}
+                    onAsk={onAsk}
+                    {...rowActions}
+                />
+            )}
             {withTour && <HomepageTour ready={aiAnswer.canAnswer} />}
         </>
     );

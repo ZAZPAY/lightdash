@@ -7,11 +7,13 @@ import { useDataAppVisualizations } from '../../../../../features/chartTypes/hoo
 import { useRegistryChartTypes } from '../../../../../features/chartTypes/hooks/useRegistryChartTypes';
 import { useExternalConnections } from '../../../../../features/externalConnections/hooks/useExternalConnections';
 import { useLiveSourcesAvailability } from '../../../../../features/externalConnections/hooks/useLiveSourcesAvailability';
+import { useEnabledLiveSources } from '../../../../../features/externalConnections/liveSources/enabledLiveSources';
 import { useExternalSources } from '../../../../../features/externalSources/hooks/useExternalSources';
 import { getSemanticStudioUrl } from '../../../../../features/semanticStudio/urls';
 import { useOrganizationBrand } from '../../../../../hooks/organization/useOrganizationBrand';
 import { useInfiniteContent } from '../../../../../hooks/useContent';
 import { useExplores } from '../../../../../hooks/useExplores';
+import { useIsTourAutoStartSuppressed } from '../../../../../hooks/useIsTourAutoStartSuppressed';
 import { useOrganizationUsers } from '../../../../../hooks/useOrganizationUsers';
 import useApp from '../../../../../providers/App/useApp';
 import { useCanManageProject } from '../../hooks/useHomepageAbilities';
@@ -27,6 +29,7 @@ export const useSetupGuide = (
     const userUuid = user.data?.userUuid;
     const newOrg = useIsNewOrg();
     const liveSources = useLiveSourcesAvailability();
+    const enabledLiveSources = useEnabledLiveSources();
     const canManageProject = useCanManageProject(projectUuid);
     // visibleActions is empty on the playground, where setup has no place
     const isEligible =
@@ -62,6 +65,7 @@ export const useSetupGuide = (
     const [isDismissed, setIsDismissed] = useLocalStorage<boolean>(
         `homepage-setup-guide-dismissed-${userUuid ?? 'anon'}-${projectUuid}`,
     );
+    const isAutoOpenSuppressed = useIsTourAutoStartSuppressed();
     // Below xl the open dock overlaps the centred hero, so it starts as a pill
     const isNarrow = useMatches(
         { base: true, xl: false },
@@ -111,6 +115,7 @@ export const useSetupGuide = (
         semanticStudioUrl,
         canAddLiveSources:
             liveSources.isAvailable &&
+            enabledLiveSources.connectors.length > 0 &&
             !!user.data?.ability.can(
                 'manage',
                 subject('LiveSource', {
@@ -122,6 +127,7 @@ export const useSetupGuide = (
             ...liveConnections.map(({ name }) => name),
             ...(sources.data ?? []).map(({ name }) => name),
         ],
+        liveIntegrations: enabledLiveSources.connectors,
         brand: brand.data ?? null,
         teammateCount: (users.data ?? []).filter(
             (member) => member.userUuid !== userUuid,
@@ -140,7 +146,7 @@ export const useSetupGuide = (
         liveConnections,
         semanticStudioUrl,
         chartCount,
-        isDismissed: isDismissed ?? isNarrow,
+        isDismissed: isDismissed ?? (isNarrow || isAutoOpenSuppressed),
         setIsDismissed: (next: boolean) => setIsDismissed(next),
         skipRow: (id: SetupGuideRowId) =>
             setSkippedRows([...(skippedRows ?? []), id]),

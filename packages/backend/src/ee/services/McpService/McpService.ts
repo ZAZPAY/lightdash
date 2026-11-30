@@ -72,6 +72,7 @@ import {
     listExploresToolDefinition,
     listSkillsToolDefinition,
     listVerifiedContentToolDefinition,
+    LiveResultNotice,
     MAX_APP_VIZ_BUILD_SAMPLE_ROWS,
     MCP_AI_WRITEBACK_TASK_POLL_INTERVAL_MS,
     MCP_ERROR_CODE_MISSING_REQUIRED_CAPABILITY,
@@ -139,6 +140,7 @@ import { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import {
     McpServer,
     ResourceTemplate,
+    type RegisteredTool,
 } from '@modelcontextprotocol/sdk/server/mcp.js';
 // eslint-disable-next-line import/extensions
 import { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
@@ -206,7 +208,7 @@ import {
 import { wrapSentryTransaction } from '../../../utils';
 import { VERSION } from '../../../version';
 import { composerSessionScope } from '../../database/entities/composerQueryNodes';
-import { DbMcpClientInfo } from '../../database/entities/mcpToolCall';
+import { DbMcpSessionClientInfo } from '../../database/entities/mcpToolCall';
 import type { AiAgentModel } from '../../models/AiAgentModel';
 import { McpToolCallModel } from '../../models/McpToolCallModel';
 import {
@@ -256,6 +258,7 @@ import {
     expandMetricsWithPopAdditionalMetrics,
     populateCustomMetricsSQL,
 } from '../ai/utils/populateCustomMetricsSQL';
+import { getLiveResultNoticesNote } from '../ai/utils/queryResultSummary';
 import { serializeData } from '../ai/utils/serializeData';
 import { validateQueryParameters } from '../ai/utils/validators';
 import { withBuildWarnings } from '../ai/utils/withBuildWarnings';
@@ -1614,7 +1617,7 @@ export class McpService extends BaseService {
             enablePythonNodes: true,
             canRunSql: await this.isRunSqlEnabled(user, projectUuid),
             sqlDisabledMessage:
-                'This pipeline contains "sql" nodes but run_sql is not allowed here. Rebuild the pipeline without sql nodes (semanticLayer and duckdb nodes are still available).',
+                'This pipeline contains "sql" nodes, which need SQL Runner access this user lacks in this project. Rebuild the pipeline without sql nodes (semanticLayer and duckdb nodes are still available).',
         });
         if ('error' in built) return mcpQueryTool.result.error(built.error);
         const {
@@ -2344,13 +2347,18 @@ export class McpService extends BaseService {
         fields,
         exploreUrl,
         appliedParametersNote,
+        liveResultNotices,
     }: {
         queryUuid: string;
         rows: Record<string, unknown>[];
         fields: ItemsMap;
         exploreUrl: string | null;
         appliedParametersNote?: string;
+        liveResultNotices?: LiveResultNotice[] | null;
     }) {
+        const liveResultNoticesNote = getLiveResultNoticesNote(
+            liveResultNotices ?? undefined,
+        ).trim();
         const fieldIds = rows[0] ? Object.keys(rows[0]) : Object.keys(fields);
         const csvHeaders = fieldIds.map((fieldId) => {
             const item = fields[fieldId];
@@ -2384,6 +2392,9 @@ export class McpService extends BaseService {
                               text: appliedParametersNote.trim(),
                           },
                       ]
+                    : []),
+                ...(liveResultNoticesNote
+                    ? [{ type: 'text' as const, text: liveResultNoticesNote }]
                     : []),
                 {
                     type: 'text' as const,
@@ -4731,6 +4742,7 @@ export class McpService extends BaseService {
                             fields: results.fields,
                             exploreUrl,
                             appliedParametersNote,
+                            liveResultNotices: queryHistory.liveResultNotices,
                         });
                     } catch (e) {
                         const errorMessage =
@@ -5388,6 +5400,8 @@ export class McpService extends BaseService {
                                 rows: results.rows,
                                 fields: results.fields,
                                 exploreUrl,
+                                liveResultNotices:
+                                    queryHistory.liveResultNotices,
                             });
                         }
 
@@ -5845,6 +5859,15 @@ export class McpService extends BaseService {
 
     public getServer(): McpServer {
         return this.mcpServer;
+    }
+
+    public static getServedToolNames(server: McpServer): string[] {
+        const { _registeredTools: registeredTools } = server as unknown as {
+            _registeredTools?: Record<string, RegisteredTool>;
+        };
+        return Object.entries(registeredTools ?? {})
+            .filter(([, tool]) => tool.enabled)
+            .map(([name]) => name);
     }
 
     /**
@@ -6525,15 +6548,17 @@ export class McpService extends BaseService {
         if (!canExplore) {
             return { type: sqlRunnerEnabled ? 'sqlOnly' : 'contentOnly' };
         }
-        return {
-            type:
-                composeSqlRunnerEnabled &&
-                agentAllowsComposerQueries(pinnedAgent)
-                    ? 'composer'
-                    : 'classic',
-            sqlRunnerEnabled,
-            filterExpressionsEnabled,
-        };
+        if (
+            composeSqlRunnerEnabled &&
+            agentAllowsComposerQueries(pinnedAgent)
+        ) {
+            return {
+                type: 'composer',
+                sqlRunnerEnabled,
+                filterExpressionsEnabled,
+            };
+        }
+        return { type: 'classic', sqlRunnerEnabled, filterExpressionsEnabled };
     }
 
     /** Whether the query tool may run; the composer rule without the full path. */
@@ -6748,13 +6773,14 @@ export class McpService extends BaseService {
         );
 
     /**
-     * Records the flags that decided the catalogue served by a tools/list
-     * request as an mcp_tool_call row, so a session's claimed tool set can be
+     * Records the tool names a tools/list request served, and the flags that
+     * decided them, as an mcp_tool_call row, so a session's claimed tool set can be
      * checked against what it was actually given. Kept out of analytics: it
      * is not tool usage.
      */
     public recordToolList(params: {
         catalogue: McpServerToolOptions;
+        servedTools: string[];
         authInfo: AuthInfo;
         durationMs: number;
     }): void {
@@ -6787,6 +6813,7 @@ export class McpService extends BaseService {
                             filterExpressionsEnabled:
                                 queryTools.filterExpressionsEnabled,
                         },
+                        servedTools: params.servedTools,
                     },
                     trackAnalytics: false,
                 }),
@@ -7121,7 +7148,7 @@ export class McpService extends BaseService {
         let agentUuid: string | null = explicitScope.success
             ? (explicitScope.data.agentUuid ?? null)
             : null;
-        let clientInfo: DbMcpClientInfo | undefined;
+        let clientInfo: DbMcpSessionClientInfo | undefined;
         try {
             if (!explicitScope.success) {
                 const contextRow = await this.mcpContextModel.getContext(
@@ -7137,11 +7164,11 @@ export class McpService extends BaseService {
                         : (contextRow?.context.agentUuid ?? null);
             }
 
-            clientInfo = userAgent
-                ? await this.mcpToolCallModel.findClientInfo(
+            clientInfo = sessionId
+                ? await this.mcpToolCallModel.findSessionClientInfo(
+                      sessionId,
                       user.userUuid,
                       organizationUuid,
-                      userAgent,
                   )
                 : undefined;
         } catch (error) {
@@ -7208,29 +7235,28 @@ export class McpService extends BaseService {
     }
 
     /**
-     * Stores the client identity from an MCP initialize handshake. The
-     * transport is stateless, so this is the only request that carries
-     * clientInfo — tool calls attach it later by matching user agent.
+     * Stores the clientInfo of an MCP initialize under the session id minted
+     * for it; tool calls echoing that id record this client.
      */
     public async captureClientInfo({
         user,
+        sessionId,
         clientName,
         clientVersion,
-        userAgent,
     }: {
         user: SessionUser;
+        sessionId: string;
         clientName: string;
         clientVersion: string | null;
-        userAgent: string;
     }): Promise<void> {
         try {
             if (!user.organizationUuid) {
                 return;
             }
-            await this.mcpToolCallModel.upsertClientInfo({
+            await this.mcpToolCallModel.saveSessionClientInfo({
+                sessionId,
                 userUuid: user.userUuid,
                 organizationUuid: user.organizationUuid,
-                userAgent,
                 clientName,
                 clientVersion,
             });

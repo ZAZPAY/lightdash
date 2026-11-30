@@ -1,5 +1,4 @@
 import {
-    AGENT_CAPABILITY_DEFAULTS,
     AgentCapability,
     agentToolDefinitionsByName,
     AI_DEEP_RESEARCH_DEFAULT_LIMITS,
@@ -19,6 +18,7 @@ import type {
     AiAgentDependencies,
 } from '../../ee/services/ai/types/aiAgent';
 import { AgentContext } from '../../ee/services/ai/utils/AgentContext';
+import type { McpQueryPath } from '../../ee/services/McpService/mcpQueryPath';
 import {
     McpService,
     McpToolName,
@@ -44,7 +44,7 @@ import {
     REST_OPERATION_CAPABILITIES,
     type RequiredAgentCapabilities,
 } from './capabilityMap';
-import { HUMAN_ONLY_IN_MANAGED } from './humanOnlyInManaged';
+import { HUMAN_ONLY_WHEN_RESTRICTED } from './humanOnlyWhenRestricted';
 
 const registeredMcpToolSets = new WeakMap<object, string[]>();
 
@@ -118,8 +118,27 @@ it('covers every inbound MCP enum and schema name and rejects stale entries', ()
 });
 
 it('covers the tools registered by the real MCP service across feature variants', async () => {
+    const variants: { enabled: boolean; queryPath: McpQueryPath }[] = [
+        { enabled: false, queryPath: { type: 'contentOnly' } },
+        {
+            enabled: true,
+            queryPath: {
+                type: 'classic',
+                sqlRunnerEnabled: true,
+                filterExpressionsEnabled: true,
+            },
+        },
+        {
+            enabled: true,
+            queryPath: {
+                type: 'composer',
+                sqlRunnerEnabled: true,
+                filterExpressionsEnabled: true,
+            },
+        },
+    ];
     const registeredVariants = await Promise.all(
-        [false, true].map(async (enabled) => {
+        variants.map(async ({ enabled, queryPath }) => {
             const service = new McpService({
                 aiAgentToolsService: { listMcpSkillResources: () => [] },
                 featureFlagService: {
@@ -134,13 +153,7 @@ it('covers the tools registered by the real MCP service across feature variants'
                 makeMcpServerOptions({
                     mcpContentWritesEnabled: enabled,
                     scheduledDeliveryEnabled: enabled,
-                    queryPath: enabled
-                        ? {
-                              type: 'composer',
-                              sqlRunnerEnabled: true,
-                              filterExpressionsEnabled: true,
-                          }
-                        : { type: 'contentOnly' },
+                    queryPath,
                     documentsEnabled: enabled,
                     dataAppBuildsEnabled: enabled,
                     chartTypeBuildsEnabled: enabled,
@@ -299,11 +312,21 @@ it('covers common agent definitions and all runtime variants without stale entri
         { enableAskUser: true },
         { enableContentTools: false },
         {
-            isSemanticStudioThread: true,
-            semanticStudioDrafts: true,
-            semanticStudioKeepsContext: true,
+            studio: {
+                enabled: true,
+                drafts: true,
+                keepsContext: true,
+                projectMap: null,
+            },
         },
-        { isSemanticStudioThread: true, semanticStudioDrafts: false },
+        {
+            studio: {
+                enabled: true,
+                drafts: false,
+                keepsContext: false,
+                projectMap: null,
+            },
+        },
         { enableContentReads: false, enableContentTools: false },
         { decisions: undefined, canRunSql: false, enableDataAccess: false },
         ...(['coordinator', 'worker'] as const).flatMap((role) =>
@@ -424,16 +447,6 @@ it('requires discovery for the chart type frame, as render_chart does to resolve
     ).toEqual([AgentCapability.ReadDiscover, AgentCapability.Export]);
 });
 
-it('keeps the defaults explicit', () => {
-    expect(Object.values(AgentCapability)).toHaveLength(11);
-    expect(AGENT_CAPABILITY_DEFAULTS).toEqual([
-        AgentCapability.ReadDiscover,
-        AgentCapability.Query,
-        AgentCapability.Export,
-        AgentCapability.RawSql,
-    ]);
-});
-
 it.each([
     [
         'QueryController.executeAsyncDashboardSqlChartQuery',
@@ -470,6 +483,8 @@ it.each([
 
 const humanOnlyReadExceptions: Record<string, string> = {
     'AgentPermissionController.getPolicy':
+        'Reads or validates settings without changing grants or credentials.',
+    'AgentPermissionController.getProjectPolicies':
         'Reads or validates settings without changing grants or credentials.',
     'AiServiceAccountController.get':
         'Reads or validates settings without changing grants or credentials.',
@@ -538,16 +553,16 @@ it('covers every role, membership and token controller operation with a human-on
     expect(
         operations.filter(
             (key) =>
-                !HUMAN_ONLY_IN_MANAGED.has(key) &&
+                !HUMAN_ONLY_WHEN_RESTRICTED.has(key) &&
                 !Object.hasOwn(humanOnlyReadExceptions, key),
         ),
     ).toEqual([]);
     for (const [key, reason] of Object.entries(humanOnlyReadExceptions)) {
         expect(operations).toContain(key);
-        expect(HUMAN_ONLY_IN_MANAGED.has(key)).toBe(false);
+        expect(HUMAN_ONLY_WHEN_RESTRICTED.has(key)).toBe(false);
         expect(reason.length).toBeGreaterThan(20);
     }
-    for (const key of HUMAN_ONLY_IN_MANAGED)
+    for (const key of HUMAN_ONLY_WHEN_RESTRICTED)
         expect(Object.hasOwn(REST_OPERATION_CAPABILITIES, key)).toBe(true);
 });
 
@@ -645,12 +660,11 @@ it.each(compositeFixtures)(
         const requiredCapabilities = getRequiredAgentCapabilities(kind, key);
         expect(requiredCapabilities).toEqual(expected);
         const policy = {
-            mode: 'managed' as const,
+            mode: 'restricted' as const,
             capabilities: new Set<AgentCapability>(expected),
             allowedCapabilities: null,
             allowedGroupUuids: null,
             version: 1,
-            editableCustomRoleUuid: null,
         };
         const operation = {
             requiredCapabilities,
@@ -686,7 +700,7 @@ it.each([
 ])(
     'records the reviewed human-only operation %s in the OAuth inventory',
     (key) => {
-        expect(HUMAN_ONLY_IN_MANAGED.has(key)).toBe(true);
+        expect(HUMAN_ONLY_WHEN_RESTRICTED.has(key)).toBe(true);
         expect(Object.hasOwn(REST_OPERATION_CAPABILITIES, key)).toBe(true);
         expect(routes.some((route) => route.id === key)).toBe(true);
     },

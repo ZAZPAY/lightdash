@@ -1,5 +1,6 @@
 import {
     AgentActorSurface,
+    AgentCapability,
     AiAccessRefusedError,
     ScimSchemaType,
 } from '@lightdash/common';
@@ -13,7 +14,7 @@ import { ScimService } from './ScimService';
 import { mockScimAccount, ScimServiceArgumentsMock } from './ScimService.mock';
 
 const setup = (
-    mode: 'managed' | 'admission' | 'people-only',
+    mode: 'restricted' | 'admission' | 'people-only',
     enabled = true,
 ) => {
     const account = {
@@ -45,10 +46,10 @@ const setup = (
         deleteGroup: vi.fn().mockResolvedValue(undefined),
     };
     vi.spyOn(AgentCapabilityPolicyModel.prototype, 'get').mockResolvedValue({
-        mode: mode === 'managed' ? 'managed' : 'legacy',
         version: 1,
         allowedGroupUuids: mode === 'people-only' ? null : [group.uuid],
-        allowedCapabilities: null,
+        allowedCapabilities:
+            mode !== 'restricted' ? null : Object.values(AgentCapability),
     });
     const service = new ScimService({
         ...ScimServiceArgumentsMock,
@@ -94,7 +95,7 @@ const setup = (
 
 afterEach(() => vi.restoreAllMocks());
 
-describe.each(['managed', 'admission', 'people-only'] as const)(
+describe.each(['restricted', 'admission', 'people-only'] as const)(
     'SCIM policy changes in %s mode',
     (mode) => {
         test.each(['replace', 'patch', 'delete'] as const)(

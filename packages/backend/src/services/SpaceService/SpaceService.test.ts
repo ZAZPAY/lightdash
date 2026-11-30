@@ -1,6 +1,7 @@
 import {
     AbilityAction,
     AgentActorSurface,
+    AgentCapability,
     ForbiddenError,
     NotFoundError,
     OrganizationMemberRole,
@@ -73,6 +74,7 @@ describe('Document deletion impact', () => {
                     ]),
                     getSpaceQueries: vi.fn().mockResolvedValue([]),
                     getSpaceSqlCharts: vi.fn().mockResolvedValue([]),
+                    getSpaceComposerCharts: vi.fn().mockResolvedValue([]),
                     getSpaceDashboards: vi.fn().mockResolvedValue([]),
                     getSpaceApps: vi.fn().mockResolvedValue([]),
                     getDocumentsInSpaces,
@@ -98,6 +100,70 @@ describe('Document deletion impact', () => {
             expect(result.spaces[0].documentCount).toBe(result.documentCount);
         },
     );
+});
+
+describe('Composer charts in the deletion impact', () => {
+    it('counts the charts the space and its children own, with the composer flag off', async () => {
+        const user = createTestUser({
+            organizationUuid: 'org',
+            projectUuid: 'project',
+        }) as SessionUser;
+        const getSpaceComposerCharts = vi.fn().mockResolvedValue([
+            {
+                uuid: 'composer',
+                name: 'Composer chart',
+                spaceUuid: 'child',
+            },
+        ]);
+        const service = new SpaceService({
+            featureFlagModel: {
+                get: vi.fn().mockResolvedValue({ enabled: false }),
+            },
+            spaceModel: {
+                getDescendantSpaceUuids: vi.fn().mockResolvedValue(['child']),
+                find: vi.fn().mockResolvedValue(
+                    ['space', 'child'].map((uuid) => ({
+                        uuid,
+                        name: uuid,
+                        parentSpaceUuid: null,
+                        chartCount: uuid === 'space' ? 1 : 0,
+                        dashboardCount: 0,
+                        appCount: 0,
+                    })),
+                ),
+                getSpaceQueries: vi.fn().mockResolvedValue([
+                    {
+                        uuid: 'classic',
+                        name: 'Classic chart',
+                        spaceUuid: 'space',
+                    },
+                ]),
+                getSpaceSqlCharts: vi.fn().mockResolvedValue([]),
+                getSpaceComposerCharts,
+                getSpaceDashboards: vi.fn().mockResolvedValue([]),
+                getSpaceApps: vi.fn().mockResolvedValue([]),
+                getDocumentsInSpaces: vi.fn().mockResolvedValue([]),
+            },
+            spacePermissionService: {
+                can: vi.fn().mockResolvedValue(true),
+                resolveAccessBatch: vi.fn().mockResolvedValue([]),
+            },
+        } as unknown as ConstructorParameters<typeof SpaceService>[0]);
+
+        const result = await service.getDeleteImpact(user, 'space');
+        expect(result.chartCount).toBe(2);
+        expect(
+            result.spaces.map(({ uuid, chartCount }) => [uuid, chartCount]),
+        ).toEqual([
+            ['space', 1],
+            ['child', 1],
+        ]);
+        expect(result.charts).toContainEqual({
+            uuid: 'composer',
+            name: 'Composer chart',
+            spaceUuid: 'child',
+        });
+    });
 });
 
 describe('SpaceService', () => {
@@ -2055,11 +2121,16 @@ describe('SpaceService - space share target validation', () => {
     });
 });
 
-describe('Space cascade audit for Documents', () => {
-    const cascaded = [
-        { documentUuid: 'doc-1', projectUuid: 'project' },
-        { documentUuid: 'doc-2', projectUuid: 'project' },
-    ];
+describe('Space cascade audit for Documents and composer charts', () => {
+    const cascaded = {
+        documents: [
+            { documentUuid: 'doc-1', projectUuid: 'project' },
+            { documentUuid: 'doc-2', projectUuid: 'project' },
+        ],
+        composerCharts: [
+            { composerChartUuid: 'composer-1', projectUuid: 'project' },
+        ],
+    };
     const setup = () => {
         const user = createTestUser({
             organizationUuid: 'org',
@@ -2090,10 +2161,10 @@ describe('Space cascade audit for Documents', () => {
         return { user, service, logBypassEvent };
     };
 
-    it('logs one bypass event per Document deleted with the Space', async () => {
+    it('logs one bypass event per Document and composer chart deleted with the Space', async () => {
         const { user, service, logBypassEvent } = setup();
         await service.softDelete(user, 'space', { bypassPermissions: true });
-        cascaded.forEach(({ documentUuid }) =>
+        cascaded.documents.forEach(({ documentUuid }) =>
             expect(logBypassEvent).toHaveBeenCalledWith(user, 'delete', {
                 type: 'Document',
                 metadata: { documentUuid, spaceUuid: 'space' },
@@ -2101,17 +2172,30 @@ describe('Space cascade audit for Documents', () => {
                 projectUuid: 'project',
             }),
         );
+        expect(logBypassEvent).toHaveBeenCalledWith(user, 'delete', {
+            type: 'SavedChart',
+            metadata: { composerChartUuid: 'composer-1', spaceUuid: 'space' },
+            organizationUuid: 'org',
+            projectUuid: 'project',
+        });
         // Plus the Space's own bypass event
-        expect(logBypassEvent).toHaveBeenCalledTimes(cascaded.length + 1);
+        expect(logBypassEvent).toHaveBeenCalledTimes(
+            cascaded.documents.length + cascaded.composerCharts.length + 1,
+        );
     });
 
-    it('logs one bypass event per Document restored with the Space', async () => {
+    it('logs one bypass event per Document and composer chart restored with the Space', async () => {
         const { user, service, logBypassEvent } = setup();
         await service.restore(user, 'space', { bypassPermissions: true });
-        cascaded.forEach(({ documentUuid }) =>
+        [
+            ...cascaded.documents.map(({ documentUuid }) => ({
+                documentUuid,
+            })),
+            { composerChartUuid: 'composer-1' },
+        ].forEach((metadata) =>
             expect(logBypassEvent).toHaveBeenCalledWith(user, 'manage', {
                 type: 'DeletedContent',
-                metadata: { documentUuid, spaceUuid: 'space' },
+                metadata: { ...metadata, spaceUuid: 'space' },
                 organizationUuid: 'org',
                 projectUuid: 'project',
             }),
@@ -2121,7 +2205,7 @@ describe('Space cascade audit for Documents', () => {
 
 describe('managed space updates', () => {
     afterEach(() => vi.restoreAllMocks());
-    it.each(['managed', 'legacy', 'off', 'pat', 'session'] as const)(
+    it.each(['restricted', 'unrestricted', 'off', 'pat', 'session'] as const)(
         '%s allows metadata edits and gates access changes',
         async (mode) => {
             vi.spyOn(
@@ -2129,9 +2213,11 @@ describe('managed space updates', () => {
                 'get',
             ).mockResolvedValue({
                 allowedGroupUuids: null,
-                mode: mode === 'legacy' ? 'legacy' : 'managed',
                 version: 1,
-                allowedCapabilities: null,
+                allowedCapabilities:
+                    mode === 'unrestricted'
+                        ? null
+                        : Object.values(AgentCapability),
             });
             const user = createTestUser({
                 organizationUuid: 'org',
@@ -2193,7 +2279,7 @@ describe('managed space updates', () => {
                         name: 'Renamed',
                         ...access,
                     });
-                    if (mode === 'managed') {
+                    if (mode === 'restricted') {
                         await expect(result).rejects.toMatchObject({
                             refusal: { reason: 'agent_capability_denied' },
                         });
@@ -2210,7 +2296,14 @@ describe('managed space updates', () => {
 
 describe('space metadata updates after a human revocation', () => {
     afterEach(() => vi.restoreAllMocks());
-    it.each(['managed', 'agent', 'legacy', 'off', 'pat', 'session'] as const)(
+    it.each([
+        'restricted',
+        'agent',
+        'unrestricted',
+        'off',
+        'pat',
+        'session',
+    ] as const)(
         '%s handles unchanged access without restoring a concurrent restriction',
         async (mode) => {
             vi.spyOn(
@@ -2218,9 +2311,11 @@ describe('space metadata updates after a human revocation', () => {
                 'get',
             ).mockResolvedValue({
                 allowedGroupUuids: null,
-                mode: mode === 'legacy' ? 'legacy' : 'managed',
                 version: 1,
-                allowedCapabilities: null,
+                allowedCapabilities:
+                    mode === 'unrestricted'
+                        ? null
+                        : Object.values(AgentCapability),
             });
             const user = createTestUser({
                 organizationUuid: 'org',
@@ -2296,7 +2391,7 @@ describe('space metadata updates after a human revocation', () => {
             ).not.toHaveBeenCalled();
             const [, input] = spaceModel.update.mock.calls[0];
             expect(persisted.name).toBe('Renamed');
-            if (mode === 'managed' || mode === 'agent') {
+            if (mode === 'restricted' || mode === 'agent') {
                 expect(input).not.toHaveProperty('inheritParentPermissions');
                 expect(input).not.toHaveProperty('projectMemberAccessRole');
                 expect(persisted.inheritParentPermissions).toBe(false);

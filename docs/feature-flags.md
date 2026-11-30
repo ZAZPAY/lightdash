@@ -367,16 +367,15 @@ retain their original messages.
 ### Agent capability policy
 
 The capability-policy API and `AgentPermissionService` resolve `agent-identity`
-for the target organization only, without a user override. A missing policy starts
-in `legacy` mode. Saving with limits on activates `managed` mode; resetting
-restores `legacy` and clears the organization capability list. Disabling the flag preserves the
-saved policy and makes the permission service return `off` without new checks.
+for the target organization only, without a user override. A missing policy
+means no restrictions. Saving a capability list restricts agents; resetting
+clears the organization list. Disabling the flag preserves the saved policy
+and makes the permission service return `off` without new checks.
 
-Managed policy resolution gives built-in roles every capability, adds
-custom-role capability scopes, then intersects the result with
-`allowedCapabilities` when it is not null. Null preserves existing grants until the first save. New policy
-defaults contain all eleven capabilities. An empty saved list refuses agent
-turns on every covered surface. Custom roles keep their own scopes. MCP owns
+Agents start from everything the person can do. `allowedCapabilities` narrows
+it when it is not null. A project's own policy replaces the organization list
+for that project. Roles, including custom roles, carry no agent capabilities.
+An empty saved list refuses agent turns on every covered surface. MCP owns
 Agents over MCP and Allow content changes via MCP; neither setting limits
 in-app, Slack or OAuth API operations.
 Raw SQL for agents needs the person's own permission and the raw-SQL grant. It
@@ -386,27 +385,27 @@ The credential generation counters on project, shared organization and
 extra-connection credentials are still written when the persistent credentials,
 credential type or credential subject changes. Nothing reads them.
 
-The ceiling applies to MCP tools and resource reads, in-app and Slack agent tools
+The capability list applies to MCP tools and resource reads, in-app and Slack agent tools
 and fast data paths, and OAuth REST operations. SQL nodes in mixed-source
 pipelines and SQL-source schema scans require the raw-SQL grant
 before dispatch or cache access. Semantic-only pipelines require
 the query grant. Connected MCP tools also require `external_tools` and an
 explicit entry in that server's `enabledToolNames`, matched by server UUID and
-original tool name. A null tool list does not admit tools in managed mode.
+original tool name. A null tool list does not admit tools when agents are restricted.
 Personal-access-token and service-account MCP calls are not narrowed, including
 composer SQL nodes and schema scans. Personal-access-token and browser-session
 REST calls are not narrowed. Existing browser-session MCP authentication behavior
-is unchanged. Managed OAuth REST calls cannot change role definitions, role assignments,
+is unchanged. When agents are restricted, OAuth REST calls cannot change role definitions, role assignments,
 membership, space or direct access grants, agent policy, identity or AI-access
 settings, personal tokens, service accounts or OAuth
 clients, even with the administration capability. Role, project membership,
 organization membership, invite creation or resend, and group mutation services
-also reject managed OAuth and agent execution contexts. Space creation, including
-spaces-as-code imports and missing ancestors, is human-only in managed mode.
+also reject restricted OAuth and agent execution contexts. Space creation, including
+spaces-as-code imports and missing ancestors, is human-only when agents are restricted.
 Space updates and spaces-as-code imports reject changes to inheritance,
 project-member access, or user and group grants at the service boundary.
 Metadata-only space edits remain under `content_write`; resubmitting unchanged
-access is allowed, but managed OAuth and agent writes omit those access fields
+access is allowed, but restricted OAuth and agent writes omit those access fields
 so they cannot restore a concurrent human revocation. Ordinary human and PAT
 administration keeps its existing behavior.
 
@@ -420,8 +419,8 @@ sources. Slack requires a verified sender when the restriction is active.
 A valid deployment licence allows new group restrictions. Saved restrictions still apply when groups later
 become unavailable. Clearing a restriction is always allowed. Personal-access-token
 and service-account calls keep their existing exemptions. With `agent-identity`
-off, group admission adds no checks or reads. A PUT can set
-`mode: 'legacy'` to save group admission.
+off, group admission adds no checks or reads. A PUT can save group admission
+with `allowedCapabilities: null`, which leaves capabilities unrestricted.
 Reset keeps groups and clears the capability list. Old people and project lists
 are ignored and omitted from GET, PUT and reset. An old browser save succeeds
 and drops those choices. The page uses the final policy API for Same as the
@@ -440,28 +439,43 @@ its stored deadline has passed. Non-agent Snowflake authentication is unchanged.
 
 ### OAuth scope enforcement
 
-`agent-identity` also enables OAuth scope checks. With that flag off, OAuth
-permissions and scope validation keep their existing behaviour. With it on,
-checks log refusals but preserve existing decisions by default.
-
-`oauth-scope-enforcement` changes those checks from log mode to enforcement.
-It is off by default, has no custom handler and is only resolved when
-`agent-identity` is enabled. Enforcement limits OAuth tokens to their scopes,
-filters MCP tools and rejects invalid requested scopes at grant issuance.
+OAuth scope enforcement has no feature flag. Every OAuth bearer token is
+limited to its granted scopes on every request: `read` and `mcp:read` allow
+read operations, `write` and `mcp:write` also allow writes, and MCP tools
+need `mcp:read` or `mcp:write`. A token with no scopes has no access.
 Personal access tokens, sessions and service accounts keep their permissions.
 
-When `agent-identity` is on, OAuth callers cannot create or rotate personal
-access tokens or service accounts, manage OAuth clients, or rotate SCIM tokens.
-This separate credential guard refuses requests in both log and enforce mode.
-Authentication failures also keep their existing refusal behaviour in both modes.
+At grant issuance, an authorize request without a scope receives the scopes
+registered for the client. Unknown scope names, such as `openid` or
+`offline_access`, are ignored: the token gets only the known scopes, the token
+response lists the granted scopes, and each request that drops names logs
+`oauth_scope_ignored`. The request fails with `invalid_scope` when the client
+has no registered scopes or when every requested name is unknown.
+Admin-created clients can only request scopes they registered. Self-registered
+and URL-identified clients can request any known scope, because their
+registration is not authenticated. The same rules apply on refresh. The
+consent page lists the resolved scopes.
+Refreshing a token that has no scopes gives it the client's registered scopes.
+Each use of the registered scopes logs `oauth_scope_defaulted`. Admin-created
+OAuth clients are registered with `read`, `write`, `mcp:read` and `mcp:write`.
 
-Both checks use the authenticated user's organisation and user UUID. Console
-organisation and user overrides apply through the standard resolver. Generic
-ENV enable/disable lists keep the precedence described above. There is no
-separate OAuth-scope ENV setting. Console changes apply to the next request or
-grant validation; ENV changes require a process restart. Disabling enforcement
-restores log mode. Disabling agent identity restores the previous behaviour
-without scope-refusal records. Neither change revokes issued tokens.
+OAuth tokens cannot create or rotate personal access tokens, service accounts
+or SCIM tokens, manage OAuth clients, or run Learn sandbox commands. Each
+refusal logs `oauth_credential_mint_refused` with the operation, client id,
+scopes, user, organization and the CLI version from the user agent when
+present.
+
+One temporary exception keeps browser login in CLI releases before 3.88.0
+working until 15 March 2027 (`CLI_OAUTH_PAT_COMPAT_UNTIL` in
+`auth/oauthScopes/credentials.ts`). A token for the `lightdash-cli` client
+with the `write` scope, not bound to an agent connection, in an organization
+without `agent-identity`, can create a personal access token. That token
+expires after at most 8 hours. Each use logs `oauth_cli_pat_compat_used`.
+Rotation and every other credential operation stay refused. The personal
+access token itself cannot be rotated and cannot create or rotate credentials,
+and each refusal logs `oauth_cli_pat_credential_refused`. After that date, old
+CLI browser login fails with `Failed to create PAT: 403 Forbidden`; upgrade the
+CLI to 3.88.0 or later, or use `lightdash login --token`.
 
 ### Personal credential overlay
 
@@ -680,3 +694,65 @@ Existing users must sign in to BigQuery again to grant the scope. The Google
 login with `AUTH_GOOGLE_INCLUDE_BIGQUERY_SCOPE` does not request it, because the
 organization is unknown at login. Disabling the flag stops new requests for the
 scope; it does not revoke tokens already granted.
+
+## Left navigation
+
+`left-navigation` is off by default. When on, the top navbar is replaced by a
+left sidebar. It changes the web app's layout only: no backend entry point
+reads it, and it grants no access. Each sidebar destination keeps the
+permission and flag checks its navbar entry has.
+
+It uses the standard resolver with no custom handler, so user and organization
+Console overrides and the generic ENV lists apply. A change shows after the
+page is reloaded. The browser remembers the last answer and draws that layout
+while the flag loads, so the first load after a change starts in the old one. Phone-width windows and the chart editor opened from a
+dashboard keep the top navbar.
+
+## Live data source integrations
+
+Each live data source integration (PostHog, HubSpot, GA4 and so on) can have its
+own flag that turns it on or off for every organization or for one. Hydra
+(`live-source-hydra`) declares one; every other integration is always on.
+
+To put an integration behind a flag, for example Attio:
+
+1. Add a `FeatureFlags` value in `packages/common/src/types/featureFlags.ts`,
+   named `LiveSource<Integration>` with the id `live-source-<connector>`:
+   `LiveSourceAttio = 'live-source-attio'`.
+2. Set `featureFlag: FeatureFlags.LiveSourceAttio` on its entry in
+   `LIVE_INTEGRATION_CATALOG` (`packages/common/src/utils/liveSourceIntegrations.ts`).
+
+Nothing else changes: no handler, no `isEnabled` check, no frontend code. The
+catalog field drives everything below.
+
+- **Resolution:** `LIGHTDASH_ENABLE/DISABLE_FEATURE_FLAGS` → organization
+  override → the flag's `default_enabled` → on. A missing flag row means on,
+  so declaring the flag changes nothing until the Console says otherwise. User
+  overrides are ignored: the flag is organization-scoped.
+- **Off means nowhere:** the integration leaves every UI surface (the
+  frontend reads `GET /api/v1/ee/org/live-integrations`); its stored live data
+  sources and their explores leave every listing (explores, catalog, search, AI
+  agent and MCP tools, SQL runner schema); creating, editing, testing, signing
+  in, querying and refreshing return 403. Delete still works. Nothing stored
+  changes, so turning it back on restores everything.
+- **Previews** never force these flags on, so a preview can still turn an
+  integration off; the preview flag panel lists them like any flag.
+
+Rollout through the Console:
+
+| Goal | Console |
+|---|---|
+| On for everyone | nothing (no row) |
+| Kill switch | flag `default_enabled` off |
+| Only chosen organizations | default off, plus an organization override `true` for each |
+| Off for one organization | organization override `false` |
+
+For a gated release, create the flag with default off in the Console before
+the deploy that declares it; otherwise every organization gets the integration
+in between. Self-hosted instances use
+`LIGHTDASH_DISABLE_FEATURE_FLAGS=live-source-<connector>`.
+
+Code: `getDisabledLiveIntegrations` in `FeatureFlagModel`,
+`ExternalConnectionService.assertLiveIntegrationEnabled`,
+`packages/backend/src/utils/disabledLiveIntegrations.ts`, and
+`useEnabledLiveIntegrations` in the frontend.

@@ -5,11 +5,7 @@ import {
 } from '@lightdash/common';
 import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import type { Request, Response } from 'express';
-import {
-    fromApiKey,
-    fromOauth,
-    fromServiceAccount,
-} from '../../../auth/account/account';
+import { fromOauth, fromServiceAccount } from '../../../auth/account/account';
 import { defaultSessionUser } from '../../../auth/account/account.mock';
 import mcpRouter from '../../../routers/mcpRouter';
 import { McpService } from './McpService';
@@ -33,7 +29,6 @@ const accounts = {
             scope: ['mcp:read', 'mcp:write'],
             client: { id: 'client' },
         }),
-    pat: () => fromApiKey(user, 'token'),
     'service-account': () =>
         fromServiceAccount(
             {
@@ -46,7 +41,7 @@ const accounts = {
 
 beforeEach(() => vi.clearAllMocks());
 
-test.each(['oauth', 'pat', 'service-account'] as const)(
+test.each(['oauth', 'service-account'] as const)(
     'router supplies trusted per-call context for %s',
     async (authentication) => {
         const account = accounts[authentication]();
@@ -57,7 +52,7 @@ test.each(['oauth', 'pat', 'service-account'] as const)(
         const permissions = {
             loadRequest: vi
                 .fn()
-                .mockResolvedValue({ enforcementMode: 'managed' }),
+                .mockResolvedValue({ enforcementMode: 'restricted' }),
             assertOperationWithRequest: vi.fn().mockRejectedValue(refusal),
         };
         const getAgentPermissionService = vi.fn(() => permissions);
@@ -173,7 +168,9 @@ test('records handler identity refusals against the explicit project instead of 
         AiAccessRefusalReason.AI_SERVICE_ACCOUNT_MISSING,
     );
     const permissions = {
-        loadRequest: vi.fn().mockResolvedValue({ enforcementMode: 'managed' }),
+        loadRequest: vi
+            .fn()
+            .mockResolvedValue({ enforcementMode: 'restricted' }),
         assertOperationWithRequest: vi.fn().mockResolvedValue(undefined),
     };
     const mcpToolCallModel = {

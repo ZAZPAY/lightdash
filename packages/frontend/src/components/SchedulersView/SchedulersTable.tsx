@@ -11,10 +11,8 @@ import {
 import { Anchor, Badge, Box, Group, Stack, Text, Tooltip } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import {
-    IconChartBar,
     IconClock,
     IconCodeDots,
-    IconLayoutDashboard,
     IconMail,
     IconRadar,
     IconRun,
@@ -38,6 +36,7 @@ import { useProject } from '../../hooks/useProject';
 import GSheetsSvg from '../../svgs/google-sheets.svg?react';
 import GoogleChatSvg from '../../svgs/googlechat.svg?react';
 import SlackSvg from '../../svgs/slack.svg?react';
+import { BarChartIcon, DashboardIcon } from '../common/ContentIcons';
 import {
     ContentTable,
     useContentTable,
@@ -46,6 +45,7 @@ import {
     type ContentTableVirtualizer,
 } from '../common/ContentTable';
 import MantineIcon from '../common/MantineIcon';
+import DeliveryStatusBadge from './DeliveryStatusBadge';
 import ReassignSchedulerOwnerModal from './ReassignSchedulerOwnerModal';
 import classes from './SchedulersTable.module.css';
 import SchedulersViewActionMenu from './SchedulersViewActionMenu';
@@ -84,6 +84,10 @@ const SchedulersTable: FC<SchedulersTableProps> = ({
     const [, setSearchParams] = useSearchParams();
 
     const {
+        deliveryStatus,
+        setDeliveryStatus,
+        needsAttention,
+        setNeedsAttention,
         search,
         selectedFormats,
         selectedResourceType,
@@ -310,7 +314,7 @@ const SchedulersTable: FC<SchedulersTableProps> = ({
                                 {item.savedChartName ? (
                                     <Group gap="two">
                                         <MantineIcon
-                                            icon={IconChartBar}
+                                            icon={BarChartIcon}
                                             color="dimmed"
                                             size={12}
                                             strokeWidth={1.5}
@@ -334,7 +338,7 @@ const SchedulersTable: FC<SchedulersTableProps> = ({
                                 ) : item.dashboardName ? (
                                     <Group gap="two">
                                         <MantineIcon
-                                            icon={IconLayoutDashboard}
+                                            icon={DashboardIcon}
                                             color="dimmed"
                                             strokeWidth={1.5}
                                             size={12}
@@ -348,6 +352,21 @@ const SchedulersTable: FC<SchedulersTableProps> = ({
                         </Group>
                     );
                 },
+            },
+            {
+                accessorKey: 'enabled',
+                header: 'Status',
+                enableSorting: false,
+                size: 210,
+                minSize: 200,
+                Cell: ({ row }) => (
+                    <DeliveryStatusBadge
+                        enabled={row.original.enabled}
+                        automaticallyDisabledReason={
+                            row.original.automaticallyDisabledReason
+                        }
+                    />
+                ),
             },
         ];
 
@@ -384,10 +403,7 @@ const SchedulersTable: FC<SchedulersTableProps> = ({
                 size: 150,
                 Header: ({ column }) => (
                     <Group gap="two" wrap="nowrap">
-                        <MantineIcon
-                            icon={IconLayoutDashboard}
-                            color="dimmed"
-                        />
+                        <MantineIcon icon={DashboardIcon} color="dimmed" />
                         {column.columnDef.header}
                     </Group>
                 ),
@@ -772,7 +788,7 @@ const SchedulersTable: FC<SchedulersTableProps> = ({
         getRowId: (row) => row.schedulerUuid,
         mantineTableContainerProps: {
             ref: tableContainerRef,
-            mah: 'calc(100dvh - 420px)',
+            mah: 'max(18rem, calc(100dvh - 420px))',
             onScroll,
         },
         mantineTableProps: {
@@ -798,6 +814,10 @@ const SchedulersTable: FC<SchedulersTableProps> = ({
             return (
                 <SchedulerTopToolbar
                     projectUuid={projectUuid ?? ''}
+                    deliveryStatus={deliveryStatus}
+                    setDeliveryStatus={setDeliveryStatus}
+                    needsAttention={needsAttention}
+                    setNeedsAttention={setNeedsAttention}
                     search={search}
                     setSearch={setSearch}
                     selectedFormats={selectedFormats}

@@ -11,8 +11,8 @@ import {
     APP_SDK_INSIGHTS_REQUEST_MESSAGE,
     APP_SDK_MOUNTED_QUERIES_MESSAGE,
     APP_SDK_VIZ_CONTEXT_REQUEST_MESSAGE,
-    DATA_APP_ANALYSIS_INSTRUCTIONS_MAX_CHARS,
-    DATA_APP_INSTRUCTION_INVESTIGATE_MAX_CHARS,
+    DATA_APP_ANALYSIS_TEXT_MAX_CHARS_CEILING,
+    DATA_APP_ANALYSIS_TEXT_MAX_CHARS_DEFAULT,
     APP_SDK_VIZ_DRILL_DOWN_PATH,
     APP_SDK_VIZ_POINT_MENU_PATH,
     APP_SDK_VIZ_SUBTOTALS_PATH,
@@ -419,7 +419,6 @@ export type ExternalRequestEvent = {
     contentType: string | null;
     /** Parsed response body; null until the fetch settles. */
     responseBody: unknown;
-    truncated: boolean | null;
     durationMs: number | null;
     error: string | null;
 };
@@ -684,6 +683,8 @@ export type UseAppSdkBridgeParams = {
     /** Author guidance for the analysis model declared in app code, or null
      *  when the running bundle declares none. */
     onInsightInstructionsChange?: (instructions: string | null) => void;
+    /** The org's cap on analysis instructions and instruction-button text. */
+    analysisTextMaxChars?: number;
     /** Whether app code asks to analyse on load, or null when the running
      *  bundle declares nothing. */
     onInsightAnalyseOnLoadChange?: (analyseOnLoad: boolean | null) => void;
@@ -745,12 +746,28 @@ export function useAppSdkBridge({
     onInsightAction,
     onInsightsInUse,
     onInsightInstructionsChange,
+    analysisTextMaxChars = DATA_APP_ANALYSIS_TEXT_MAX_CHARS_DEFAULT,
     onInsightAnalyseOnLoadChange,
     onMountedQueriesChange,
     onCaptureHotkey,
     onCaptureHold,
 }: UseAppSdkBridgeParams) {
     const lightdashApi = useLightdashApi();
+    // What the app last declared, before the org cap; undefined until it does.
+    const declaredInstructionsRef = useRef<string | null | undefined>(
+        undefined,
+    );
+    // The org cap can load after the app declared its instructions, and the
+    // SDK does not resend them, so reapply it to what was declared.
+    useEffect(() => {
+        const declared = declaredInstructionsRef.current;
+        if (declared === undefined) return;
+        onInsightInstructionsChange?.(
+            declared?.slice(0, analysisTextMaxChars) ?? null,
+        );
+        // Only a cap change reapplies; a new callback identity must not re-emit.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [analysisTextMaxChars]);
     // Embed mode adapts the bridge's outgoing fetches in two ways:
     //   - Attaches the embed JWT header in lieu of session cookies
     //     (the parent in embed mode has no session, only the JWT).
@@ -952,16 +969,22 @@ export function useAppSdkBridge({
                     onInsightsInUse?.();
                 }
                 // App code is untrusted: cap the author guidance here so a
-                // runaway string never reaches the analysis request.
-                onInsightInstructionsChange?.(
+                // runaway string never reaches the analysis request. The
+                // declaration is kept so a cap that arrives later reapplies.
+                declaredInstructionsRef.current =
                     typeof instructions === 'string'
                         ? instructions
                               .trim()
                               .slice(
                                   0,
-                                  DATA_APP_ANALYSIS_INSTRUCTIONS_MAX_CHARS,
+                                  DATA_APP_ANALYSIS_TEXT_MAX_CHARS_CEILING,
                               ) || null
-                        : null,
+                        : null;
+                onInsightInstructionsChange?.(
+                    declaredInstructionsRef.current?.slice(
+                        0,
+                        analysisTextMaxChars,
+                    ) ?? null,
                 );
                 onInsightAnalyseOnLoadChange?.(
                     typeof analyseOnLoad === 'boolean' ? analyseOnLoad : null,
@@ -1006,10 +1029,7 @@ export function useAppSdkBridge({
                         requestId,
                         instruction: instruction
                             .trim()
-                            .slice(
-                                0,
-                                DATA_APP_INSTRUCTION_INVESTIGATE_MAX_CHARS,
-                            ),
+                            .slice(0, analysisTextMaxChars),
                         sources: sources.map((s) => ({
                             queryUuid: s.queryUuid,
                             label: typeof s.label === 'string' ? s.label : null,
@@ -1357,7 +1377,6 @@ export function useAppSdkBridge({
                         httpStatus: null,
                         contentType: null,
                         responseBody: null,
-                        truncated: null,
                         durationMs: null,
                         error: null,
                         ...fields,
@@ -1401,7 +1420,6 @@ export function useAppSdkBridge({
                             httpStatus: result?.status ?? null,
                             contentType: result?.contentType ?? null,
                             responseBody: result?.body ?? null,
-                            truncated: result?.truncated ?? null,
                             durationMs: Date.now() - startedAt,
                         });
                         respondExternal({ result: json.results });
@@ -1975,6 +1993,7 @@ export function useAppSdkBridge({
             onInsightAction,
             onInsightsInUse,
             onInsightInstructionsChange,
+            analysisTextMaxChars,
             onInsightAnalyseOnLoadChange,
             onMountedQueriesChange,
             onCaptureHotkey,
