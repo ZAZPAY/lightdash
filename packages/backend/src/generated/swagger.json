@@ -5073,6 +5073,11 @@
                         "$ref": "#/components/schemas/RowLimit",
                         "description": "Limit displayed rows to first/last N"
                     },
+                    "metricLabelColumnWidth": {
+                        "type": "number",
+                        "format": "double",
+                        "description": "Width in px of the metric names column shown when metricsAsRows is on"
+                    },
                     "metricsAsRows": {
                         "type": "boolean",
                         "description": "Display metrics as rows instead of columns"
@@ -6936,8 +6941,57 @@
                 "required": ["tableName", "fieldId"],
                 "type": "object"
             },
+            "DashboardSourceFieldTarget": {
+                "properties": {
+                    "tableName": {
+                        "type": "string"
+                    },
+                    "fieldId": {
+                        "type": "string"
+                    }
+                },
+                "required": ["tableName", "fieldId"],
+                "type": "object"
+            },
+            "DashboardTileFieldTarget": {
+                "properties": {
+                    "sources": {
+                        "properties": {},
+                        "additionalProperties": {
+                            "anyOf": [
+                                {
+                                    "$ref": "#/components/schemas/DashboardSourceFieldTarget"
+                                },
+                                {
+                                    "type": "boolean",
+                                    "enum": [false]
+                                }
+                            ]
+                        },
+                        "type": "object",
+                        "description": "Per source id: its field, or false to skip it; unlisted sources match by field"
+                    },
+                    "fallbackType": {
+                        "$ref": "#/components/schemas/DimensionType"
+                    },
+                    "isSqlColumn": {
+                        "type": "boolean"
+                    },
+                    "tableName": {
+                        "type": "string"
+                    },
+                    "fieldId": {
+                        "type": "string"
+                    }
+                },
+                "required": ["tableName", "fieldId"],
+                "type": "object"
+            },
             "DashboardTileTarget": {
                 "anyOf": [
+                    {
+                        "$ref": "#/components/schemas/DashboardTileFieldTarget"
+                    },
                     {
                         "$ref": "#/components/schemas/DashboardFieldTarget"
                     },
@@ -9373,6 +9427,10 @@
                 "$ref": "#/components/schemas/Pick_DashboardFilterRule.Exclude_keyofDashboardFilterRule.id__",
                 "description": "Construct a type with the properties of T except for those in type K."
             },
+            "SchedulerParameterControlValues": {
+                "$ref": "#/components/schemas/Record_string.ParameterValue_",
+                "description": "A delivery cannot clear a control: no entry means the control's saved value"
+            },
             "DashboardScheduledDeliveryAsCode": {
                 "allOf": [
                     {
@@ -9383,6 +9441,10 @@
                     },
                     {
                         "properties": {
+                            "parameterControlValues": {
+                                "$ref": "#/components/schemas/SchedulerParameterControlValues",
+                                "description": "Values by the dashboard file's parameter control slug, resolved to control ids on upload. Optional so files written before it still upload."
+                            },
                             "selectedTabs": {
                                 "items": {
                                     "type": "string"
@@ -9816,6 +9878,10 @@
                     },
                     {
                         "properties": {
+                            "parameterControlValues": {
+                                "$ref": "#/components/schemas/SchedulerParameterControlValues",
+                                "description": "Values by the dashboard file's parameter control slug, resolved to control ids on upload. Optional so files written before it still upload."
+                            },
                             "selectedTabs": {
                                 "items": {
                                     "type": "string"
@@ -16612,6 +16678,7 @@
                     "supabase",
                     "sentry",
                     "airtable",
+                    "statsig",
                     "hydra"
                 ],
                 "type": "string"
@@ -16969,6 +17036,20 @@
                 "type": "object",
                 "description": "An Airtable base, read through the Web API with a personal access token:\nevery table of the base is an explore. The id survives renames."
             },
+            "ApiConnectorType.STATSIG": {
+                "enum": ["statsig"],
+                "type": "string"
+            },
+            "StatsigApiSource": {
+                "properties": {
+                    "connector": {
+                        "$ref": "#/components/schemas/ApiConnectorType.STATSIG"
+                    }
+                },
+                "required": ["connector"],
+                "type": "object",
+                "description": "A Statsig project, read through the Console API with a Console API key.\nThe key belongs to one project, so the source stores nothing else."
+            },
             "ApiConnectorType.HYDRA": {
                 "enum": ["hydra"],
                 "type": "string"
@@ -17097,6 +17178,9 @@
                         "$ref": "#/components/schemas/AirtableApiSource"
                     },
                     {
+                        "$ref": "#/components/schemas/StatsigApiSource"
+                    },
+                    {
                         "$ref": "#/components/schemas/HydraApiSource"
                     }
                 ],
@@ -17126,7 +17210,7 @@
                 },
                 "required": ["any", "required"],
                 "type": "object",
-                "description": "Who can query a live data source, as user attribute conditions. The rule is\ncopied onto each of the source's explores (`required_attributes` and\n`any_attributes` on the base table), so every explore check applies it.\nEmpty conditions mean everyone who can query the project can query it."
+                "description": "Who can query a live source, as user attribute conditions. The rule is\ncopied onto each of the source's explores (`required_attributes` and\n`any_attributes` on the base table), so every explore check applies it.\nEmpty conditions mean everyone who can query the project can query it."
             },
             "LiveSourceRateLimitSettings": {
                 "properties": {
@@ -17153,7 +17237,7 @@
                 },
                 "required": ["concurrentCalls", "callsPerSecond", "buckets"],
                 "type": "object",
-                "description": "The limits an admin set on one live data source. Each lowers the\nintegration's own limit; a window left out of `buckets`, or a null value,\nkeeps it."
+                "description": "The limits an admin set on one live source. Each lowers the\nintegration's own limit; a window left out of `buckets`, or a null value,\nkeeps it."
             },
             "ExternalConnection": {
                 "properties": {
@@ -18197,7 +18281,7 @@
                     "integrationLabel"
                 ],
                 "type": "object",
-                "description": "A live data source's rate limits, with Lightdash's own calls against them as\nof `checkedAt`. Other apps on the same vendor account aren't counted."
+                "description": "A live source's rate limits, with Lightdash's own calls against them as\nof `checkedAt`. Other apps on the same vendor account aren't counted."
             },
             "ApiExternalConnectionRateLimitUsageResponse": {
                 "properties": {
@@ -18513,7 +18597,7 @@
                         "type": "object"
                     }
                 ],
-                "description": "A live data source's access rule, with what the people who manage it need to edit it."
+                "description": "A live source's access rule, with what the people who manage it need to edit it."
             },
             "ApiLiveSourceAccessResponse": {
                 "properties": {
@@ -18625,7 +18709,7 @@
                     "name"
                 ],
                 "type": "object",
-                "description": "One field of a live data source, in use or available."
+                "description": "One field of a live source, in use or available."
             },
             "LiveSourceExploreFields": {
                 "properties": {
@@ -18682,7 +18766,7 @@
                     "exploreName"
                 ],
                 "type": "object",
-                "description": "One explore of a live data source, with its fields when they can be curated."
+                "description": "One explore of a live source, with its fields when they can be curated."
             },
             "LiveSourceFields": {
                 "properties": {
@@ -18788,7 +18872,7 @@
                     "charts"
                 ],
                 "type": "object",
-                "description": "Saved content one item of a live data source is used by."
+                "description": "Saved content one item of a live source is used by."
             },
             "ApiLiveSourceContentUsageResponse": {
                 "properties": {
@@ -19025,7 +19109,7 @@
                 },
                 "required": ["value", "label"],
                 "type": "object",
-                "description": "One thing a live data source test found, as in \"Pull requests: 1,204\"."
+                "description": "One thing a live source test found, as in \"Pull requests: 1,204\"."
             },
             "LiveSourceTestCheck": {
                 "properties": {
@@ -19050,7 +19134,7 @@
                 },
                 "required": ["facts", "detail", "summary", "ok"],
                 "type": "object",
-                "description": "A live data source test result in words an admin reads, not raw JSON."
+                "description": "A live source test result in words an admin reads, not raw JSON."
             },
             "ExternalConnectionTestResponse": {
                 "allOf": [
@@ -19061,7 +19145,7 @@
                         "properties": {
                             "liveCheck": {
                                 "$ref": "#/components/schemas/LiveSourceTestCheck",
-                                "description": "Set when the tested config is a live data source."
+                                "description": "Set when the tested config is a live source."
                             }
                         },
                         "type": "object"
@@ -21075,8 +21159,73 @@
                 "type": "object",
                 "description": "Construct a type with a set of properties K of type T"
             },
+            "DashboardTileSource": {
+                "properties": {
+                    "hiddenExecutableFieldIds": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "description": "Runnable dimension ids `fieldIndexes` doesn't cover, hidden ones included"
+                    },
+                    "isAvailable": {
+                        "type": "boolean",
+                        "description": "False when the source's explore can't be loaded: listed with no fields"
+                    },
+                    "joinKeyTargetByFieldId": {
+                        "properties": {},
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object",
+                        "description": "Another source's field id to this source's join-key field id"
+                    },
+                    "hiddenKeyFields": {
+                        "items": {
+                            "$ref": "#/components/schemas/FilterableDimension"
+                        },
+                        "type": "array",
+                        "description": "Hidden join-key fields, kept out of `allFilterableFields`"
+                    },
+                    "fieldIndexes": {
+                        "items": {
+                            "type": "number",
+                            "format": "double"
+                        },
+                        "type": "array",
+                        "description": "Indexes into `allFilterableFields`"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "sourceId": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "hiddenExecutableFieldIds",
+                    "isAvailable",
+                    "joinKeyTargetByFieldId",
+                    "hiddenKeyFields",
+                    "fieldIndexes",
+                    "label",
+                    "sourceId"
+                ],
+                "type": "object"
+            },
             "DashboardAvailableFilters": {
                 "properties": {
+                    "sourcesByTile": {
+                        "properties": {},
+                        "additionalProperties": {
+                            "items": {
+                                "$ref": "#/components/schemas/DashboardTileSource"
+                            },
+                            "type": "array"
+                        },
+                        "type": "object",
+                        "description": "Tiles that run several sources (merged charts): each source's filter fields. Absent from older servers."
+                    },
                     "defaultTimeDimensions": {
                         "$ref": "#/components/schemas/Record_string.DashboardFieldTarget_"
                     },
@@ -22541,7 +22690,7 @@
                 },
                 "required": ["filterOperators", "apiName"],
                 "type": "object",
-                "description": "What the API can do with one field of a live data source explore."
+                "description": "What the API can do with one field of a live source explore."
             },
             "Record_FieldId.ApiSourceFieldRule_": {
                 "properties": {},
@@ -22624,7 +22773,7 @@
             "ApiSourcePushdown": {
                 "type": "string",
                 "enum": ["native", "refused", "local"],
-                "description": "How a live data source answers a query feature: `native` compiles it into\nthe API call, `refused` rejects the query. `local` (computing it on the\nreturned rows) is reserved for later and no connector uses it yet."
+                "description": "How a live source answers a query feature: `native` compiles it into\nthe API call, `refused` rejects the query. `local` (computing it on the\nreturned rows) is reserved for later and no connector uses it yet."
             },
             "ApiSourceMetricAggregation": {
                 "anyOf": [
@@ -22790,7 +22939,7 @@
                     "filters"
                 ],
                 "type": "object",
-                "description": "What a live data source connector can do with a metric query. Each\nconnector declares one; the shared check (`getApiSourceQueryIssues`) and\nthe Explore controls read it. Combination rules (GA4 scopes) and size\nlimits are per explore, not capabilities."
+                "description": "What a live source connector can do with a metric query. Each\nconnector declares one; the shared check (`getApiSourceQueryIssues`) and\nthe Explore controls read it. Combination rules (GA4 scopes) and size\nlimits are per explore, not capabilities."
             },
             "ApiSourceExplore": {
                 "properties": {
@@ -22876,7 +23025,7 @@
                     "connectionUuid"
                 ],
                 "type": "object",
-                "description": "Present on every `ExploreType.API_SOURCE` explore: which live data source it\nreads and the rules a metric query must follow to compile into one API call."
+                "description": "Present on every `ExploreType.API_SOURCE` explore: which live source it\nreads and the rules a metric query must follow to compile into one API call."
             },
             "Explore": {
                 "properties": {
@@ -22889,7 +23038,7 @@
                     },
                     "apiSource": {
                         "$ref": "#/components/schemas/ApiSourceExplore",
-                        "description": "Present ⇒ queried live through a live data source's API."
+                        "description": "Present ⇒ queried live through a live source's API."
                     },
                     "externalSource": {
                         "$ref": "#/components/schemas/ExternalSourceRef",
@@ -28295,6 +28444,10 @@
                                 "type": "number",
                                 "format": "double"
                             },
+                            "parameterControlValues": {
+                                "$ref": "#/components/schemas/SchedulerParameterControlValues",
+                                "description": "Values by dashboard parameter control id, under `parameters` and over each control's saved value"
+                            },
                             "parameters": {
                                 "$ref": "#/components/schemas/ParametersValuesMap"
                             },
@@ -33584,7 +33737,7 @@
                 },
                 "required": ["message", "maxRows", "rowCount", "type"],
                 "type": "object",
-                "description": "Something a live data source result leaves out, which the rows alone don't\nshow. The results panel, dashboard tiles and the AI agent show `message`\nas written, so they all say the same thing."
+                "description": "Something a live source result leaves out, which the rows alone don't\nshow. The results panel, dashboard tiles and the AI agent show `message`\nas written, so they all say the same thing."
             },
             "QueryResultsMetadata": {
                 "properties": {
@@ -33593,7 +33746,7 @@
                             "$ref": "#/components/schemas/LiveResultNotice"
                         },
                         "type": "array",
-                        "description": "What a live data source result leaves out, such as rows past the\nintegration's cap; absent for other queries."
+                        "description": "What a live source result leaves out, such as rows past the\nintegration's cap; absent for other queries."
                     },
                     "preAggregate": {
                         "allOf": [
@@ -68155,7 +68308,7 @@
                     },
                     "apiSource": {
                         "$ref": "#/components/schemas/ApiSourceExplore",
-                        "description": "Present ⇒ queried live through a live data source's API."
+                        "description": "Present ⇒ queried live through a live source's API."
                     },
                     "warnings": {
                         "items": {
@@ -73191,6 +73344,19 @@
                 "required": ["contentUuid", "contentType"],
                 "type": "object"
             },
+            "ReorderFavoritesRequest": {
+                "properties": {
+                    "contentUuids": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "description": "Every favorite in the project, in the order to show them"
+                    }
+                },
+                "required": ["contentUuids"],
+                "type": "object"
+            },
             "NonNullable_Explore-at-warnings_": {
                 "allOf": [
                     {
@@ -73338,6 +73504,10 @@
             },
             "SummaryExtraFields": {
                 "properties": {
+                    "sqlTable": {
+                        "type": "string",
+                        "description": "The base table's relation identifier, as the warehouse quotes it; absent when the base table is a query."
+                    },
                     "databaseName": {
                         "type": "string"
                     },
@@ -73426,6 +73596,10 @@
                     },
                     "databaseName": {
                         "type": "string"
+                    },
+                    "sqlTable": {
+                        "type": "string",
+                        "description": "The base table's relation identifier, as the warehouse quotes it; absent when the base table is a query."
                     }
                 },
                 "type": "object",
@@ -73486,7 +73660,7 @@
                     },
                     "apiSource": {
                         "$ref": "#/components/schemas/ApiSourceExplore",
-                        "description": "Present ⇒ queried live through a live data source's API."
+                        "description": "Present ⇒ queried live through a live source's API."
                     },
                     "spotlight": {
                         "properties": {
@@ -73636,7 +73810,7 @@
                     },
                     "apiSource": {
                         "$ref": "#/components/schemas/ApiSourceExplore",
-                        "description": "Present ⇒ queried live through a live data source's API."
+                        "description": "Present ⇒ queried live through a live source's API."
                     },
                     "spotlight": {
                         "properties": {
@@ -78348,7 +78522,7 @@
                             "$ref": "#/components/schemas/LiveResultNotice"
                         },
                         "type": "array",
-                        "description": "What a ready live data source result leaves out, e.g. rows past its cap."
+                        "description": "What a ready live source result leaves out, e.g. rows past its cap."
                     },
                     "columns": {
                         "allOf": [
@@ -82734,7 +82908,7 @@
     },
     "info": {
         "title": "Lightdash API",
-        "version": "3.476.0",
+        "version": "3.493.2",
         "description": "Open API documentation for all public Lightdash API endpoints. # Authentication Authenticate using the Authorization header with either 'ApiKey <personal-access-token>' or 'Bearer <service-account-token>'. Create a Personal Access Token by following this guide: https://docs.lightdash.com/references/personal_tokens Self-hosted provisioning can use the admin token configured with LD_SETUP_SERVICE_ACCOUNT_TOKEN to create scoped service accounts through the Service Accounts API.\n",
         "license": {
             "name": "MIT"
@@ -121232,6 +121406,60 @@
                 }
             }
         },
+        "/api/v1/projects/{projectUuid}/favorites/order": {
+            "put": {
+                "operationId": "reorderFavorites",
+                "responses": {
+                    "200": {
+                        "description": "Success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiSuccessEmpty"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiErrorPayload"
+                                }
+                            }
+                        }
+                    }
+                },
+                "description": "Set the order of the current user's favorite items in a project",
+                "summary": "Reorder favorites",
+                "tags": ["Content"],
+                "security": [],
+                "parameters": [
+                    {
+                        "description": "project uuid",
+                        "in": "path",
+                        "name": "projectUuid",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "description": "every favorite in the project, in the order to show them",
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ReorderFavoritesRequest",
+                                "description": "every favorite in the project, in the order to show them"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/projects/{projectUuid}/explores": {
             "put": {
                 "operationId": "SetExplores",
@@ -121651,6 +121879,11 @@
                         "application/json": {
                             "schema": {
                                 "properties": {
+                                    "tableCalculationName": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "description": "The calculation being edited; omit or null when creating one."
+                                    },
                                     "metricQuery": {
                                         "$ref": "#/components/schemas/MetricQuery"
                                     },

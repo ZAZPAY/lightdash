@@ -22,7 +22,11 @@ import { defaultSessionUser } from '../auth/account/account.mock';
 import { getOAuthScopeContext } from '../auth/oauthScopes/scopedAbility';
 import { lightdashConfigMock } from '../config/lightdashConfig.mock';
 import { AiOrganizationSettingsModel } from '../ee/models/AiOrganizationSettingsModel';
-import { McpService } from '../ee/services/McpService/McpService';
+import {
+    MCP_SUPPORTED_PROTOCOL_VERSIONS,
+    McpService,
+} from '../ee/services/McpService/McpService';
+import Logger from '../logging/logger';
 import {
     agentExecutionContext,
     getContentWriteAgentIdentity,
@@ -148,6 +152,7 @@ const createMcpService = () =>
         isChartTypeBuildsEnabled: vi.fn().mockResolvedValue(false),
         isCustomChartTypesEnabled: vi.fn().mockResolvedValue(false),
         isAgentIdentityEnabled: vi.fn().mockResolvedValue(false),
+        admitPatWithAgentIdentity: vi.fn().mockResolvedValue(false),
         recordToolList: vi.fn(),
     }) as McpService;
 
@@ -223,6 +228,7 @@ const sendHttpRequest = ({
 const requestMcp = async ({
     account,
     agentIdentityEnabled = false,
+    patAdmitted = false,
     configureService,
     method,
     path,
@@ -231,6 +237,7 @@ const requestMcp = async ({
 }: {
     account: Account;
     agentIdentityEnabled?: boolean;
+    patAdmitted?: boolean;
     configureService?: (service: McpService) => void;
     method: 'DELETE' | 'GET' | 'POST';
     path?: string;
@@ -242,6 +249,9 @@ const requestMcp = async ({
     configureService?.(mcpService);
     vi.mocked(mcpService.isAgentIdentityEnabled).mockResolvedValue(
         agentIdentityEnabled,
+    );
+    vi.mocked(mcpService.admitPatWithAgentIdentity).mockResolvedValue(
+        patAdmitted,
     );
     app.use(express.json());
     app.use((request, _response, next) => {
@@ -441,6 +451,124 @@ describe('MCP organization access', () => {
             tracker.reset();
             await database.destroy();
         }
+    });
+});
+
+describe('MCP protocol version compatibility', () => {
+    const initializeBody = {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+            protocolVersion: '2025-11-25',
+            capabilities: {},
+            clientInfo: { name: 'test-client', version: '1' },
+        },
+    };
+
+    beforeEach(() => {
+        transport.handleRequest.mockImplementation(
+            async (_request: unknown, response: ServerResponse) =>
+                response.end(),
+        );
+    });
+
+    it.each([
+        { protocolVersion: '2026-07-28', method: 'server/discover' },
+        { protocolVersion: '2026-07-28', method: 'tools/list' },
+        { protocolVersion: '2026-06-18', method: 'tools/call' },
+    ])(
+        'answers $method on $protocolVersion with a 400 that is not a JSON-RPC error, before the MCP server runs',
+        async ({ protocolVersion, method }) => {
+            const { response, mcpService } = await requestMcp({
+                account: createAccount({ type: 'service-account' }),
+                method: 'POST',
+                headers: { 'mcp-protocol-version': protocolVersion },
+                requestBody: {
+                    jsonrpc: '2.0',
+                    id: 1,
+                    method,
+                    params: { name: 'get_context', arguments: {} },
+                },
+            });
+
+            expect(response).toEqual({
+                body: JSON.stringify({
+                    error: `Unsupported MCP protocol version: ${protocolVersion}`,
+                    supportedProtocolVersions: MCP_SUPPORTED_PROTOCOL_VERSIONS,
+                }),
+                status: 400,
+            });
+            expect(mcpService.createServer).not.toHaveBeenCalled();
+            expect(transport.handleRequest).not.toHaveBeenCalled();
+            expect(Logger.error).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        '2026-07-28',
+        ...MCP_SUPPORTED_PROTOCOL_VERSIONS,
+        'not-a-version',
+    ])(
+        'passes initialize with protocol version header %s to the MCP server',
+        async (protocolVersion) => {
+            const { response, mcpService, sessionId } = await requestMcp({
+                account: createAccount({ type: 'service-account' }),
+                method: 'POST',
+                headers: { 'mcp-protocol-version': protocolVersion },
+                requestBody: initializeBody,
+            });
+
+            expect(response).toEqual({ body: '', status: 200 });
+            expect(sessionId).toBeDefined();
+            expect(mcpService.createServer).toHaveBeenCalledOnce();
+            expect(transport.handleRequest).toHaveBeenCalledOnce();
+        },
+    );
+
+    it('passes initialize without a protocol version header to the MCP server', async () => {
+        const { response, mcpService } = await requestMcp({
+            account: createAccount({ type: 'service-account' }),
+            method: 'POST',
+            requestBody: initializeBody,
+        });
+
+        expect(response).toEqual({ body: '', status: 200 });
+        expect(mcpService.createServer).toHaveBeenCalledOnce();
+        expect(transport.handleRequest).toHaveBeenCalledOnce();
+    });
+
+    it.each(MCP_SUPPORTED_PROTOCOL_VERSIONS)(
+        'passes tools/list on supported protocol version %s to the MCP server',
+        async (protocolVersion) => {
+            const { response, mcpService } = await requestMcp({
+                account: createAccount({ type: 'service-account' }),
+                method: 'POST',
+                headers: { 'mcp-protocol-version': protocolVersion },
+                requestBody: { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+            });
+
+            expect(response).toEqual({ body: '', status: 200 });
+            expect(mcpService.createServer).toHaveBeenCalledOnce();
+            expect(transport.handleRequest).toHaveBeenCalledOnce();
+            expect(
+                vi.mocked(transport.handleRequest).mock.calls[0][0].headers[
+                    'mcp-protocol-version'
+                ],
+            ).toBe(protocolVersion);
+        },
+    );
+
+    it('passes tools/list without a protocol version header to the MCP server', async () => {
+        const { response, mcpService } = await requestMcp({
+            account: createAccount({ type: 'service-account' }),
+            method: 'POST',
+            requestBody: { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+        });
+
+        expect(response).toEqual({ body: '', status: 200 });
+        expect(mcpService.createServer).toHaveBeenCalledOnce();
+        expect(transport.handleRequest).toHaveBeenCalledOnce();
     });
 });
 
@@ -915,6 +1043,7 @@ describe('personal access tokens on MCP', () => {
         type: 'oauth' | 'pat' | 'service-account' | 'session',
         agentIdentityEnabled: boolean,
         { path, method, rpc, name }: (typeof cases)[number],
+        patAdmitted = false,
     ) => {
         transport.handleRequest.mockImplementation(
             async (_request: unknown, response: ServerResponse) => {
@@ -929,6 +1058,7 @@ describe('personal access tokens on MCP', () => {
                     : { type },
             ),
             agentIdentityEnabled,
+            patAdmitted,
             method,
             path,
             headers:
@@ -978,11 +1108,29 @@ describe('personal access tokens on MCP', () => {
     it.each(cases.filter(({ method }) => method === 'POST'))(
         'allows $name on $path when agent identity is off',
         async (testCase) => {
-            const { response } = await send('pat', false, testCase);
+            const { response, mcpService } = await send('pat', false, testCase);
 
             expect(response.status).toBe(200);
             expect(response.wwwAuthenticate).toBeUndefined();
             expect(transport.handleRequest).toHaveBeenCalledOnce();
+            expect(mcpService.admitPatWithAgentIdentity).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each(cases.filter(({ method }) => method === 'POST'))(
+        'admits $name on $path when agent identity is on and the caller is exempted',
+        async (testCase) => {
+            const { response, mcpService } = await send(
+                'pat',
+                true,
+                testCase,
+                true,
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.wwwAuthenticate).toBeUndefined();
+            expect(transport.handleRequest).toHaveBeenCalledOnce();
+            expect(mcpService.admitPatWithAgentIdentity).toHaveBeenCalledOnce();
         },
     );
 
@@ -995,10 +1143,11 @@ describe('personal access tokens on MCP', () => {
     )(
         'keeps $type working for $name on $path when agent identity is on',
         async ({ type, ...testCase }) => {
-            const { response } = await send(type, true, testCase);
+            const { response, mcpService } = await send(type, true, testCase);
 
             expect(response.status).toBe(200);
             expect(transport.handleRequest).toHaveBeenCalledOnce();
+            expect(mcpService.admitPatWithAgentIdentity).not.toHaveBeenCalled();
         },
     );
 

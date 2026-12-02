@@ -6,8 +6,10 @@ import { configDefaults, defineConfig } from 'vitest/config';
 // and the seeded dashboard. They run one at a time, after the parallel group has finished.
 const serialFiles = [
     'tests/keylessDeployment.test.ts',
+    // Turn the org agent identity flag on, which refuses PATs on MCP for every file.
     'tests/aiAgentMarkerPostgres.test.ts',
     'tests/agentConnectSnowflakeStub.test.ts',
+    'tests/agentIdentityBigQueryServiceAccount.test.ts',
     'tests/userTimezone.test.ts',
     'tests/embedManagement.test.ts',
     'tests/embedChart.test.ts',

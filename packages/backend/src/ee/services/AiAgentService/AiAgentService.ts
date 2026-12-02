@@ -5,6 +5,7 @@ import {
     AgentActorSurface,
     AgentSuggestion,
     AgentSummaryContext,
+    AI_AGENT_MAX_CONTEXT_ROWS,
     AI_AGENT_SKILL_LISTING_MAX_CHARS,
     AI_AGENT_THREAD_TITLE_MAX_LENGTH,
     AI_DEEP_RESEARCH_MAX_CONTEXT_ROWS,
@@ -1128,7 +1129,7 @@ type AiAgentServiceDependencies = {
     querySourceService: Pick<QuerySourceService, 'submitQueries'>;
     externalConnectionService: Pick<
         ExternalConnectionService,
-        'listApiSourceConnections'
+        'listLiveSourcesForExplores'
     >;
     queryHistoryModel: Pick<QueryHistoryModel, 'pollForQueryCompletion'>;
     catalogService: CatalogService;
@@ -12555,7 +12556,7 @@ export class AiAgentService extends BaseService {
         agentTags: string[] | null,
     ): Promise<AgentLiveSource[]> {
         const connections = (
-            await this.externalConnectionService.listApiSourceConnections(
+            await this.externalConnectionService.listLiveSourcesForExplores(
                 fromSession(user),
                 projectUuid,
             )
@@ -18465,9 +18466,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                     };
                 }
 
-                const standardMaxContextRows = decisions
-                    ? 100
-                    : Number.POSITIVE_INFINITY;
                 Logger.info('AI agent execution configuration', {
                     event: 'ai_agent.execution_config',
                     promptId: prompt.promptUuid,
@@ -18605,7 +18603,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                     maxContextRows:
                         responseExecution.mode === 'deep_research'
                             ? AI_DEEP_RESEARCH_MAX_CONTEXT_ROWS
-                            : standardMaxContextRows,
+                            : AI_AGENT_MAX_CONTEXT_ROWS,
                     siteUrl: this.lightdashConfig.siteUrl,
                     canManageAgent: options.canManageAgent,
                     toolHints: options.toolHints ?? [],
@@ -22850,7 +22848,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         promptSlackTs,
         say,
         botUserId,
-        client,
         isMultiAgentChannel,
         organizationUuid,
         userUuid,
@@ -22862,7 +22859,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         promptSlackTs: string;
         say: SayFn;
         botUserId: string | undefined;
-        client: WebClient;
         isMultiAgentChannel: boolean;
         organizationUuid: string;
         userUuid: string;
@@ -22966,16 +22962,10 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
 
         // Post confirmation message for the selected agent
         const botMentionName = botUserId ? `<@${botUserId}>` : undefined;
-        await AiAgentService.postAgentConfirmation(
-            client,
-            selectedAgent,
-            channelId,
-            threadTs,
-            {
-                isMultiAgentChannel: true,
-                botMentionName,
-            },
-        );
+        await this.postAgentConfirmation(selectedAgent, channelId, threadTs, {
+            isMultiAgentChannel: true,
+            botMentionName,
+        });
 
         return {
             agent: selectedAgent,
@@ -22983,11 +22973,20 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         };
     }
 
+    // Bolt's `say` skips the app profile photo; SlackClient applies it.
+    private getSlackSay(organizationUuid: string, channel: string): SayFn {
+        return (message) =>
+            this.slackClient.postMessage({
+                organizationUuid,
+                channel,
+                ...(typeof message === 'string' ? { text: message } : message),
+            });
+    }
+
     /**
      * Post agent confirmation message showing which agent the user is chatting with
      */
-    private static async postAgentConfirmation(
-        client: WebClient,
+    private async postAgentConfirmation(
         agentConfig: AiAgent,
         channelId: string,
         threadTs: string | undefined,
@@ -22996,7 +22995,8 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
             botMentionName?: string;
         },
     ): Promise<void> {
-        await client.chat.postMessage({
+        await this.slackClient.postMessage({
+            organizationUuid: agentConfig.organizationUuid,
             channel: channelId,
             thread_ts: threadTs,
             username: agentConfig.name,
@@ -23141,7 +23141,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
     public async handleMultiAgentChannelMessage({
         event,
         context,
-        say,
         client,
     }: SlackEventMiddlewareArgs<'message'> & AllMiddlewareArgs) {
         // Type guard to ensure we only process GenericMessageEvent with required fields
@@ -23172,6 +23171,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
             await this.slackAuthenticationModel.getOrganizationUuidFromTeamId(
                 teamId,
             );
+        const say = this.getSlackSay(organizationUuid, event.channel);
         const slackSettings =
             await this.slackAuthenticationModel.getInstallationFromOrganizationUuid(
                 organizationUuid,
@@ -23252,7 +23252,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                 promptSlackTs: event.ts,
                 say,
                 botUserId: context.botUserId,
-                client,
                 isMultiAgentChannel,
                 organizationUuid,
                 userUuid,
@@ -23643,8 +23642,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                     ? `<@${context.botUserId}>`
                     : undefined;
 
-                await AiAgentService.postAgentConfirmation(
-                    client,
+                await this.postAgentConfirmation(
                     agentConfig,
                     channelId,
                     threadTs,
@@ -23903,7 +23901,8 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                         AiAgentService.stripSlackMentions(originalMessage.text)
                             .length === 0
                     ) {
-                        await client.chat.postMessage({
+                        await this.slackClient.postMessage({
+                            organizationUuid,
                             channel: channelId,
                             thread_ts: threadTs,
                             text: "Got it — ask your question again and I'll answer here.",
@@ -24599,11 +24598,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
 
         let agentConfig: AiAgent | undefined;
 
-        const say = async (args: AnyType) =>
-            client.chat.postMessage({
-                channel: channelId,
-                ...args,
-            });
+        const say = this.getSlackSay(organizationUuid, channelId);
 
         if (isMultiAgentChannel) {
             const threadUuid =
@@ -24716,7 +24711,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
     public async handleAppMention({
         event,
         context,
-        say,
         client,
     }: SlackEventMiddlewareArgs<'app_mention'> & AllMiddlewareArgs) {
         Logger.info(`Got app_mention event ${event.text}`);
@@ -24729,6 +24723,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
             await this.slackAuthenticationModel.getOrganizationUuidFromTeamId(
                 teamId,
             );
+        const say = this.getSlackSay(organizationUuid, event.channel);
         const slackSettings =
             await this.slackAuthenticationModel.getInstallationFromOrganizationUuid(
                 organizationUuid,
@@ -24816,7 +24811,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                     promptSlackTs: event.ts,
                     say,
                     botUserId: context.botUserId,
-                    client,
                     isMultiAgentChannel,
                     organizationUuid,
                     userUuid,
@@ -24883,7 +24877,6 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                         promptSlackTs: event.ts,
                         say,
                         botUserId: context.botUserId,
-                        client,
                         isMultiAgentChannel,
                         organizationUuid,
                         userUuid,
