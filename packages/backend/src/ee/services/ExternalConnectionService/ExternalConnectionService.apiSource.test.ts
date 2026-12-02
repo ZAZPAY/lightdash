@@ -418,7 +418,7 @@ describe('ExternalConnectionService api sources', () => {
         expect(init.maxTimeoutMs).toBe(60_000);
     });
 
-    it('refuses a connection that is not a live data source', async () => {
+    it('refuses a connection that is not a live source', async () => {
         const { service } = buildService({
             connections: [posthogConnection({ apiSource: null })],
         });
@@ -512,7 +512,7 @@ describe('ExternalConnectionService api sources', () => {
         }).catch((caught: unknown) => caught);
         expect(error).toBeInstanceOf(TimeoutError);
         expect((error as Error).message).toBe(
-            'Live data source "Product analytics" did not respond within 45 seconds',
+            'Live source "Product analytics" did not respond within 45 seconds',
         );
     });
 
@@ -785,6 +785,58 @@ describe('ExternalConnectionService api sources', () => {
             { kind: 'live_source' },
         );
     });
+
+    describe('sources for explore queries', () => {
+        it('lists a source to a viewer of its explores without the SQL runner', async () => {
+            const { service } = buildService({
+                canView: true,
+                canManage: false,
+            });
+            const forExplores = await service.listLiveSourcesForExplores(
+                account,
+                'proj-1',
+            );
+            expect(forExplores.map((c) => c.externalConnectionUuid)).toEqual([
+                'conn-1',
+            ]);
+            // A raw query still needs the SQL runner
+            await expect(
+                service.listApiSourceConnections(account, 'proj-1'),
+            ).resolves.toEqual([]);
+        });
+
+        it('hides a source whose explores the account cannot view', async () => {
+            const { service } = buildService({ canView: false });
+            await expect(
+                service.listLiveSourcesForExplores(account, 'proj-1'),
+            ).resolves.toEqual([]);
+        });
+
+        it('hides a source the user fails the access rule for', async () => {
+            const { service } = buildService({
+                connections: [
+                    posthogConnection({
+                        accessRule: { required: { team: ['sales'] }, any: {} },
+                    }),
+                ],
+                userAttributes: {},
+            });
+            await expect(
+                service.listLiveSourcesForExplores(account, 'proj-1'),
+            ).resolves.toEqual([]);
+        });
+
+        it('leaves a source with no explores yet to those who manage it', async () => {
+            const { service, projectModel } = buildService({
+                canView: true,
+                canManage: false,
+            });
+            projectModel.getApiSourceExploreNames.mockResolvedValue([]);
+            await expect(
+                service.listLiveSourcesForExplores(account, 'proj-1'),
+            ).resolves.toEqual([]);
+        });
+    });
 });
 
 describe('ExternalConnectionService rate-limit usage', () => {
@@ -817,7 +869,7 @@ describe('ExternalConnectionService rate-limit usage', () => {
         ).not.toHaveBeenCalled();
     });
 
-    it('refuses a connection that is not a live data source', async () => {
+    it('refuses a connection that is not a live source', async () => {
         const { service } = buildService({
             connections: [posthogConnection({ apiSource: null })],
         });
@@ -1373,7 +1425,7 @@ describe('ExternalConnectionService live source cache', () => {
         ).not.toHaveBeenCalled();
     });
 
-    it('refuses connections that are not live data sources', async () => {
+    it('refuses connections that are not live sources', async () => {
         const { service } = buildService({
             connections: [
                 posthogConnection({ kind: 'data_app', apiSource: null }),
@@ -1381,7 +1433,7 @@ describe('ExternalConnectionService live source cache', () => {
         });
         await expect(
             service.purgeLiveSourceCache(account, 'proj-1', 'conn-1'),
-        ).rejects.toThrow('is not a live data source');
+        ).rejects.toThrow('is not a live source');
     });
 });
 
@@ -1719,7 +1771,7 @@ describe('ExternalConnectionService live source explores', () => {
             });
             await expect(
                 service.update(account, 'proj-1', 'conn-1', { tags: ['a'] }),
-            ).rejects.toThrow('Only live data sources have tags');
+            ).rejects.toThrow('Only live sources have tags');
             expect(externalConnectionModel.update).not.toHaveBeenCalled();
         });
 

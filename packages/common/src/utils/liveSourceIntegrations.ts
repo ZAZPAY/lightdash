@@ -57,7 +57,7 @@ type LiveIntegrationCatalogFields<C extends ApiConnectorType> = {
      *
      * To gate an integration, add `LiveSource<Integration> = 'live-source-<connector>'`
      * to `FeatureFlags` and set it here; nothing else is needed. Off hides it
-     * everywhere and refuses its actions. See docs/feature-flags.md#live-data-source-integrations.
+     * everywhere and refuses its actions. See docs/feature-flags.md#live-source-integrations.
      */
     featureFlag?: FeatureFlags;
 };
@@ -370,6 +370,19 @@ export const LIVE_INTEGRATION_CATALOG: {
             }),
         }),
         getTarget: ({ baseId }) => `Base ${baseId}`,
+    },
+    [ApiConnectorType.STATSIG]: {
+        id: 'statsig',
+        label: 'Statsig',
+        defaultName: 'Statsig',
+        messageLabel: 'Statsig',
+        agentLabel: 'Statsig',
+        description: 'Experiment results, feature gates and metric values',
+        setup: 'token',
+        settings: z.object({
+            connector: z.literal(ApiConnectorType.STATSIG),
+        }),
+        getTarget: () => 'Statsig project',
     },
     [ApiConnectorType.HYDRA]: {
         id: 'hydra',

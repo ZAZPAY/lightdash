@@ -152,6 +152,7 @@ import {
     McpError,
     ServerNotification,
     ServerRequest,
+    SUPPORTED_PROTOCOL_VERSIONS,
     // eslint-disable-next-line import/extensions
 } from '@modelcontextprotocol/sdk/types.js';
 import * as Sentry from '@sentry/node';
@@ -297,6 +298,8 @@ import {
     type McpComposerAgentSettings,
     type McpQueryPath,
 } from './mcpQueryPath';
+
+export const MCP_SUPPORTED_PROTOCOL_VERSIONS = SUPPORTED_PROTOCOL_VERSIONS;
 
 export enum McpToolName {
     CONNECT_AGENT = 'connect_agent',
@@ -6451,6 +6454,35 @@ export class McpService extends BaseService {
             user,
             featureFlagId: FeatureFlags.AgentIdentity,
         });
+        return enabled;
+    }
+
+    /**
+     * Temporary: whether MCP admits this caller's personal access token while
+     * agent identity is on. An admitted token skips agent limits, so each
+     * admission is written to the audit log. Remove with the flag.
+     */
+    public async admitPatWithAgentIdentity(account: Account): Promise<boolean> {
+        assertRegisteredAccount(account);
+        const { userUuid } = account.user;
+        const { organizationUuid } = account.organization;
+        const { enabled } = await this.featureFlagService.get({
+            user: { userUuid, organizationUuid },
+            featureFlagId: FeatureFlags.McpPatWithAgentIdentity,
+        });
+        if (enabled) {
+            this.logger.warn(
+                `[MCP] Admitted personal access token: ${FeatureFlags.McpPatWithAgentIdentity} is on`,
+            );
+            this.logBypassEvent(account, 'login', {
+                type: 'Mcp',
+                organizationUuid: organizationUuid ?? 'unknown',
+                metadata: {
+                    bypassed: 'personal access token refusal',
+                    featureFlag: FeatureFlags.McpPatWithAgentIdentity,
+                },
+            });
+        }
         return enabled;
     }
 
