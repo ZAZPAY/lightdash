@@ -1337,3 +1337,5 @@ export * from './utils/exploreName';
 
 export * from './dbt/validateDbtText';
 export * from './dbt/lintDbtYaml';
+// ZAZPAY fork module
+export * from './zazpay/pvProvisioning';
