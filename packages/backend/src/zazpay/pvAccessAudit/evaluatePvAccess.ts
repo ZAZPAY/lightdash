@@ -3,6 +3,7 @@
 
 export const PV_ATTRIBUTE = 'sucursal';
 export const PV_ALL_VALUE = 'todas';
+export const PV_ASESOR_VALUE = 'asesor';
 
 const ATTRIBUTE_REF = new RegExp(
     String.raw`\$\{\s*(?:lightdash|ld)\.(?:attributes|attribute|attr)\.` +
@@ -89,6 +90,7 @@ export type PvAuditInput = {
 export enum PvUserScope {
     ALL = 'todas',
     BRANCHES = 'sucursales',
+    ASESOR = 'asesor',
     NONE = 'sin_valor',
 }
 
@@ -133,6 +135,7 @@ export type PvAccessAuditReport = {
         users: number;
         allScopeUsers: number;
         branchScopeUsers: number;
+        asesorScopeUsers: number;
         usersWithoutScope: number;
         criticalFindings: number;
         warningFindings: number;
@@ -157,6 +160,8 @@ export const getEffectiveValues = (
 
 const scopeOf = (values: string[]): PvUserScope => {
     if (values.includes(PV_ALL_VALUE)) return PvUserScope.ALL;
+    if (values.length && values.every((v) => v === PV_ASESOR_VALUE))
+        return PvUserScope.ASESOR;
     return values.length ? PvUserScope.BRANCHES : PvUserScope.NONE;
 };
 
@@ -327,7 +332,10 @@ export const evaluatePvAccess = (
                 scope,
                 branches:
                     scope === PvUserScope.BRANCHES
-                        ? values.map((v) => input.branchLabels[v] ?? v).sort()
+                        ? values
+                              .filter((v) => v !== PV_ASESOR_VALUE)
+                              .map((v) => input.branchLabels[v] ?? v)
+                              .sort()
                         : [],
                 visibleChartCount: [...chartViewers.values()].filter((set) =>
                     set.has(u.userUuid),
@@ -352,6 +360,9 @@ export const evaluatePvAccess = (
                 .length,
             branchScopeUsers: users.filter(
                 (u) => u.scope === PvUserScope.BRANCHES,
+            ).length,
+            asesorScopeUsers: users.filter(
+                (u) => u.scope === PvUserScope.ASESOR,
             ).length,
             usersWithoutScope: users.filter((u) => u.scope === PvUserScope.NONE)
                 .length,

@@ -29,6 +29,14 @@ const baseInput = (): PvAuditInput => ({
             groups: [{ uuid: 'g-cln', name: 'PV Sucursal - Culiacan' }],
         },
         {
+            userUuid: 'asesor',
+            email: 'asesor@prestavale.mx',
+            name: 'Asesor',
+            organizationRole: 'member',
+            isPending: false,
+            groups: [{ uuid: 'g-asesores', name: 'PV Asesores' }],
+        },
+        {
             userUuid: 'nobody',
             email: 'none@prestavale.mx',
             name: 'None',
@@ -39,7 +47,11 @@ const baseInput = (): PvAuditInput => ({
     ],
     attribute: {
         userValues: {},
-        groupValues: { 'g-corp': ['todas'], 'g-cln': ['b-cln'] },
+        groupValues: {
+            'g-corp': ['todas'],
+            'g-cln': ['b-cln'],
+            'g-asesores': ['asesor'],
+        },
         defaults: null,
     },
     branchLabels: { 'b-cln': 'Culiacan' },
@@ -47,7 +59,7 @@ const baseInput = (): PvAuditInput => ({
         {
             uuid: 'shared',
             name: 'Compartido',
-            viewerUserUuids: ['corp', 'culiacan', 'nobody'],
+            viewerUserUuids: ['corp', 'culiacan', 'asesor', 'nobody'],
             chartUuids: [],
         },
         {
@@ -151,6 +163,10 @@ describe('evaluatePvAccess', () => {
             scope: PvUserScope.BRANCHES,
             branches: ['Culiacan'],
         });
+        expect(byEmail['asesor@prestavale.mx']).toMatchObject({
+            scope: PvUserScope.ASESOR,
+            branches: [],
+        });
         expect(byEmail['none@prestavale.mx'].scope).toBe(PvUserScope.NONE);
     });
 
@@ -182,7 +198,11 @@ describe('evaluatePvAccess', () => {
         expect(finding).toMatchObject({
             kind: PvFindingKind.UNPROTECTED_EXPLORE,
             severity: 'critical',
-            affectedEmails: ['cln@prestavale.mx', 'none@prestavale.mx'],
+            affectedEmails: [
+                'asesor@prestavale.mx',
+                'cln@prestavale.mx',
+                'none@prestavale.mx',
+            ],
         });
     });
 
