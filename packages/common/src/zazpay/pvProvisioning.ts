@@ -5,11 +5,13 @@
 export enum PvAccessType {
     SUCURSAL = 'sucursal',
     REGION = 'region',
+    ASESOR = 'asesor',
     CORPORATIVO = 'corporativo',
 }
 
 export const PV_SUCURSAL_GROUP_PREFIX = 'PV Sucursal - ';
 export const PV_REGION_GROUP_PREFIXES = ['PV Región - ', 'PV Region - '];
+export const PV_ASESORES_GROUP_NAME = 'PV Asesores';
 export const PV_CORPORATIVO_GROUP_NAME = 'PV Corporativo';
 export const PV_ALLOWED_EMAIL_DOMAINS = ['prestavale.mx'];
 
@@ -22,6 +24,7 @@ export type PvAccessOption = {
 export type PvProvisioningOptions = {
     sucursales: PvAccessOption[];
     regiones: PvAccessOption[];
+    asesores: PvAccessOption | null;
     corporativo: PvAccessOption | null;
     allowedEmailDomains: string[];
 };
@@ -53,6 +56,9 @@ export type ApiPvProvisionUserResponse = {
 export const parsePvAccessGroupName = (
     name: string,
 ): { type: PvAccessType; label: string } | null => {
+    if (name === PV_ASESORES_GROUP_NAME) {
+        return { type: PvAccessType.ASESOR, label: 'Asesor' };
+    }
     if (name === PV_CORPORATIVO_GROUP_NAME) {
         return { type: PvAccessType.CORPORATIVO, label: 'Corporativo' };
     }

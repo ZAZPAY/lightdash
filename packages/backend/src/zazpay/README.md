@@ -6,7 +6,7 @@ Code that exists only in the ZAZPAY fork. Each module lives in its own
 ## pvProvisioning — "Añadir usuario" for PrestaVale
 
 Provisioners invite a PrestaVale user and add them to one access group
-(`PV Sucursal - <plaza>`, `PV Región - <región>` or `PV Corporativo`). Each
+(`PV Sucursal - <plaza>`, `PV Región - <región>`, `PV Asesores` or `PV Corporativo`). Each
 group carries the PrestaVale project role and the `sucursal` user attribute.
 The module calls the existing invite and group services with the caller's own
 account, so Lightdash's permission checks and audit log apply unchanged. The

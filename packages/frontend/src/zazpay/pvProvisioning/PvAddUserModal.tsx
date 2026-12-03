@@ -32,8 +32,25 @@ type Props = {
 const ACCESS_TYPE_LABELS: Record<PvAccessType, string> = {
     [PvAccessType.SUCURSAL]: 'Sucursal',
     [PvAccessType.REGION]: 'Región',
+    [PvAccessType.ASESOR]: 'Asesor',
     [PvAccessType.CORPORATIVO]: 'Corporativo',
 };
+
+// Asesor and Corporativo are one group each, so they need no second dropdown.
+const SINGLE_GROUP_DESCRIPTIONS: Record<
+    PvAccessType.ASESOR | PvAccessType.CORPORATIVO,
+    string
+> = {
+    [PvAccessType.ASESOR]:
+        'Ve solo los créditos de las distribuidoras que tiene asignadas hoy. Debe entrar con el mismo correo que tiene en el sistema.',
+    [PvAccessType.CORPORATIVO]:
+        'Ve la información de todas las sucursales y puede crear contenido.',
+};
+
+const isSingleGroupType = (
+    type: PvAccessType,
+): type is PvAccessType.ASESOR | PvAccessType.CORPORATIVO =>
+    type === PvAccessType.ASESOR || type === PvAccessType.CORPORATIVO;
 
 export const PvAddUserModal: FC<Props> = ({ opened, onClose }) => {
     const { health } = useApp();
@@ -57,10 +74,15 @@ export const PvAddUserModal: FC<Props> = ({ opened, onClose }) => {
         return list.map((o) => ({ value: o.groupUuid, label: o.label }));
     }, [options, accessType]);
 
-    const targetGroupUuid =
-        accessType === PvAccessType.CORPORATIVO
-            ? (options?.corporativo?.groupUuid ?? null)
-            : groupUuid;
+    const singleGroup =
+        accessType === PvAccessType.ASESOR
+            ? (options?.asesores ?? null)
+            : accessType === PvAccessType.CORPORATIVO
+              ? (options?.corporativo ?? null)
+              : null;
+    const targetGroupUuid = isSingleGroupType(accessType)
+        ? (singleGroup?.groupUuid ?? null)
+        : groupUuid;
     const emailError = email.trim()
         ? getPvEmailDomainError(email.trim())
         : null;
@@ -113,9 +135,9 @@ export const PvAddUserModal: FC<Props> = ({ opened, onClose }) => {
                             <b>{result.email}</b> ya tiene acceso de{' '}
                             <b>
                                 {ACCESS_TYPE_LABELS[result.access.type]}
-                                {result.access.type !== PvAccessType.CORPORATIVO
-                                    ? ` · ${result.access.label}`
-                                    : ''}
+                                {isSingleGroupType(result.access.type)
+                                    ? ''
+                                    : ` · ${result.access.label}`}
                             </b>
                             .
                         </Text>
@@ -174,11 +196,11 @@ export const PvAddUserModal: FC<Props> = ({ opened, onClose }) => {
                             }))}
                         />
                     </Stack>
-                    {accessType === PvAccessType.CORPORATIVO ? (
+                    {isSingleGroupType(accessType) ? (
                         <Text fz="sm" c="dimmed">
-                            {options?.corporativo
-                                ? 'Ve la información de todas las sucursales y puede crear contenido.'
-                                : 'El grupo de corporativo no existe todavía.'}
+                            {singleGroup
+                                ? SINGLE_GROUP_DESCRIPTIONS[accessType]
+                                : `El grupo de ${ACCESS_TYPE_LABELS[accessType].toLowerCase()} no existe todavía.`}
                         </Text>
                     ) : (
                         <Select
