@@ -5,6 +5,7 @@ import {
     isCustomSqlDimension,
     isOrganizationMemberProfileWithGroups,
     isSqlTableCalculation,
+    OrganizationMemberRole,
     parsePvAccessGroupName,
     PvAccessType,
     RequestMethod,
@@ -141,6 +142,31 @@ export class PvAccessAuditService {
             }
         });
 
+        // A space's `access` list leaves out users who reach the project through
+        // a group, so inherited spaces count everyone with project access.
+        const [directMembers, projectGroups] = await Promise.all([
+            this.deps.projectService.getProjectAccess(user, projectUuid),
+            this.deps.projectService.getProjectGroupAccesses(user, projectUuid),
+        ]);
+        const directUuids = new Set(directMembers.map((m) => m.userUuid));
+        const projectGroupUuids = new Set(
+            projectGroups.map((g) => g.groupUuid),
+        );
+        const projectUserUuids = users
+            .filter(
+                (u) =>
+                    u.organizationRole !== OrganizationMemberRole.MEMBER ||
+                    directUuids.has(u.userUuid) ||
+                    u.groups.some((g) => projectGroupUuids.has(g.uuid)),
+            )
+            .map((u) => u.userUuid);
+        const membersOfGroups = (groupUuids: string[]) =>
+            users
+                .filter((u) =>
+                    u.groups.some((g) => groupUuids.includes(g.uuid)),
+                )
+                .map((u) => u.userUuid);
+
         const spaces: PvAuditSpace[] = [];
         const dashboardUuids = new Map<string, string>();
         const sqlCandidates = new Set<string>();
@@ -181,7 +207,17 @@ export class PvAccessAuditService {
                 spaces.push({
                     uuid: summary.uuid,
                     name: summary.name,
-                    viewerUserUuids: space.access.map((a) => a.userUuid),
+                    viewerUserUuids: [
+                        ...new Set([
+                            ...space.access.map((a) => a.userUuid),
+                            ...(space.inheritsFromOrgOrProject
+                                ? projectUserUuids
+                                : []),
+                            ...membersOfGroups(
+                                space.groupsAccess.map((g) => g.groupUuid),
+                            ),
+                        ]),
+                    ],
                     chartUuids: [...new Set([...semantic, ...allInSpace])],
                 });
             }),
