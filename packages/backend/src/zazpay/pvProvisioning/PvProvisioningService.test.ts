@@ -16,6 +16,7 @@ const groups = [
     { uuid: 'g-culiacan', name: 'PV Sucursal - Culiacan' },
     { uuid: 'g-durango', name: 'PV Sucursal - Durango' },
     { uuid: 'g-norte', name: 'PV Región - Norte' },
+    { uuid: 'g-asesores', name: 'PV Asesores' },
     { uuid: 'g-corp', name: 'PV Corporativo' },
     { uuid: 'g-zazpay', name: 'ZAZPAY Data' },
 ];
@@ -70,6 +71,11 @@ describe('PvProvisioningService', () => {
         expect(options.regiones).toEqual([
             { groupUuid: 'g-norte', type: PvAccessType.REGION, label: 'Norte' },
         ]);
+        expect(options.asesores).toEqual({
+            groupUuid: 'g-asesores',
+            type: PvAccessType.ASESOR,
+            label: 'Asesor',
+        });
         expect(options.corporativo?.groupUuid).toBe('g-corp');
     });
 

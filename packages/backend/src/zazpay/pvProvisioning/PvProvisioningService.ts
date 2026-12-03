@@ -88,6 +88,8 @@ export class PvProvisioningService {
             regiones: options
                 .filter((o) => o.type === PvAccessType.REGION)
                 .sort(byLabel),
+            asesores:
+                options.find((o) => o.type === PvAccessType.ASESOR) ?? null,
             corporativo:
                 options.find((o) => o.type === PvAccessType.CORPORATIVO) ??
                 null,
