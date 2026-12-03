@@ -144,6 +144,10 @@ import type { ApiQueryCostEstimateResponse } from '../utils/queryCostEstimate';
 import { type WeekDay } from '../utils/timeFrames';
 import type { PivotValuesColumn } from '../visualizations/types';
 import {
+    type PvProvisioningOptions,
+    type PvProvisionUserResult,
+} from '../zazpay/pvProvisioning';
+import {
     type AgentCapabilityPolicy,
     type AgentCapabilityPolicyOverview,
     type AgentProjectCapabilityPolicy,
@@ -1502,6 +1506,9 @@ export type ProjectSavedChartStatus = boolean;
 export type ApiFlashResults = Record<string, string[]>;
 
 type ApiResults =
+    // ZAZPAY fork module
+    | PvProvisioningOptions
+    | PvProvisionUserResult
     | ApiQueryCostEstimateResponse['results']
     | ApiAppStateAdminOverviewResponse['results']
     | ApiAppStateHistoryResponse['results']

@@ -9,6 +9,7 @@ import { MobileSignInMenu } from '../../features/mobile/MobileSignInMenu';
 import Omnibar from '../../features/omnibar';
 import { useOptionalProjectRoute } from '../../hooks/useProjectRoute';
 import useApp from '../../providers/App/useApp';
+import { PvAddUserButton } from '../../zazpay/pvProvisioning/PvAddUserButton';
 import { AutopilotNavButton } from './AutopilotNavButton';
 import BrowseMenu from './BrowseMenu';
 import ExploreMenu from './ExploreMenu';
@@ -137,6 +138,7 @@ export const MainNavBarContent: FC<Props> = ({
                                 projectUuid={activeProjectUuid}
                                 withLabel={compact}
                             />
+                            <PvAddUserButton />
                         </NavGroup>
                         {!compact && (
                             <Omnibar
