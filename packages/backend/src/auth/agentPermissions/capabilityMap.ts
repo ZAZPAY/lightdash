@@ -1064,6 +1064,7 @@ export const REST_OPERATION_CAPABILITIES = {
     'GitIntegrationController.PreviewPullRequestForCustomDimensions': [
         AgentCapability.ReadDiscover,
     ],
+    'GoogleDriveController.createSyncSpreadsheet': [AgentCapability.Export],
     'GoogleDriveController.get': [AgentCapability.ReadDiscover],
     'GoogleDriveController.post': [AgentCapability.Export],
     'GoogleDriveController.postFromRows': [AgentCapability.Export],
@@ -2002,6 +2003,9 @@ export const REST_OPERATION_CAPABILITIES = {
     'SchedulerController.getJobs': [AgentCapability.ReadDiscover],
     'SchedulerController.getLogs': [AgentCapability.ReadDiscover],
     'SchedulerController.getRunLogs': [AgentCapability.ReadDiscover],
+    'SchedulerController.getSingleSchedulerRuns': [
+        AgentCapability.ReadDiscover,
+    ],
     'SchedulerController.getRuns': [AgentCapability.ReadDiscover],
     'SchedulerController.getSchedulerStatus': [AgentCapability.ReadDiscover],
     'SchedulerController.getSchedulers': [AgentCapability.ReadDiscover],

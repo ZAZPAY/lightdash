@@ -461,6 +461,12 @@ const mcpGetContextOutputSchema = z.object({
             type: z.string(),
             isPinned: z.boolean(),
             selectedTags: z.array(z.string()).nullable(),
+            timezone: z
+                .string()
+                .nullable()
+                .describe(
+                    'Project time zone (IANA name or UTC offset) that date-only filter values on timestamp fields are read in; null means UTC.',
+                ),
         })
         .nullable(),
     activeAgent: z
@@ -755,10 +761,10 @@ export const runSqlToolDefinition: ToolDefinitionWithMcpOutput<
     title: 'Run SQL',
     description: ({ runtime }) =>
         (
-            ({
+            {
                 agent: buildAgentRunSqlDescription,
                 mcp: buildRunSqlDescription,
-            }) satisfies Record<
+            } satisfies Record<
                 ToolDescriptionContext['runtime'],
                 typeof buildRunSqlDescription
             >

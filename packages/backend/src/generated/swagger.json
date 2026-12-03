@@ -163,6 +163,9 @@
             },
             "HomepageMetricRef": {
                 "properties": {
+                    "flipColors": {
+                        "type": "boolean"
+                    },
                     "label": {
                         "type": "string"
                     },
@@ -20938,6 +20941,54 @@
                 "type": "object",
                 "additionalProperties": true
             },
+            "SemiAdditivePosition": {
+                "enum": ["first", "last"],
+                "type": "string"
+            },
+            "MetricSemiAdditive": {
+                "properties": {
+                    "groupBy": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "position": {
+                        "$ref": "#/components/schemas/SemiAdditivePosition"
+                    },
+                    "timeDimension": {
+                        "type": "string"
+                    }
+                },
+                "required": ["position", "timeDimension"],
+                "type": "object"
+            },
+            "LevelOfDetailType": {
+                "enum": ["fixed", "include", "exclude"],
+                "type": "string"
+            },
+            "LevelOfDetailAggregate": {
+                "type": "string",
+                "enum": ["sum", "average", "min", "max", "count", "median"]
+            },
+            "MetricLevelOfDetail": {
+                "properties": {
+                    "aggregate": {
+                        "$ref": "#/components/schemas/LevelOfDetailAggregate"
+                    },
+                    "dimensions": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "type": {
+                        "$ref": "#/components/schemas/LevelOfDetailType"
+                    }
+                },
+                "required": ["dimensions", "type"],
+                "type": "object"
+            },
             "DefaultTimeDimension": {
                 "properties": {
                     "interval": {
@@ -21056,6 +21107,12 @@
                             "type": "string"
                         },
                         "type": "array"
+                    },
+                    "semiAdditive": {
+                        "$ref": "#/components/schemas/MetricSemiAdditive"
+                    },
+                    "levelOfDetail": {
+                        "$ref": "#/components/schemas/MetricLevelOfDetail"
                     },
                     "formatOptions": {
                         "$ref": "#/components/schemas/CustomFormat"
@@ -22152,6 +22209,54 @@
                 "type": "object",
                 "description": "Error information stored on a field when compilation fails but\npartial compilation mode is enabled."
             },
+            "CompiledGrainDimension": {
+                "properties": {
+                    "sql": {
+                        "type": "string"
+                    },
+                    "fieldId": {
+                        "type": "string"
+                    }
+                },
+                "required": ["sql", "fieldId"],
+                "type": "object"
+            },
+            "CompiledMetricSemiAdditive": {
+                "properties": {
+                    "groupBy": {
+                        "items": {
+                            "$ref": "#/components/schemas/CompiledGrainDimension"
+                        },
+                        "type": "array"
+                    },
+                    "position": {
+                        "$ref": "#/components/schemas/SemiAdditivePosition"
+                    },
+                    "timeDimension": {
+                        "$ref": "#/components/schemas/CompiledGrainDimension"
+                    }
+                },
+                "required": ["groupBy", "position", "timeDimension"],
+                "type": "object"
+            },
+            "CompiledMetricLevelOfDetail": {
+                "properties": {
+                    "aggregate": {
+                        "$ref": "#/components/schemas/LevelOfDetailAggregate"
+                    },
+                    "dimensions": {
+                        "items": {
+                            "$ref": "#/components/schemas/CompiledGrainDimension"
+                        },
+                        "type": "array"
+                    },
+                    "type": {
+                        "$ref": "#/components/schemas/LevelOfDetailType"
+                    }
+                },
+                "required": ["aggregate", "dimensions", "type"],
+                "type": "object"
+            },
             "CompiledMetricRelativeDateFilter": {
                 "properties": {
                     "compiledSql": {
@@ -22183,6 +22288,12 @@
                             "$ref": "#/components/schemas/CompiledMetricRelativeDateFilter"
                         },
                         "type": "array"
+                    },
+                    "compiledLevelOfDetail": {
+                        "$ref": "#/components/schemas/CompiledMetricLevelOfDetail"
+                    },
+                    "compiledSemiAdditive": {
+                        "$ref": "#/components/schemas/CompiledMetricSemiAdditive"
                     },
                     "compiledDistinctKeys": {
                         "items": {
@@ -63032,6 +63143,7 @@
                     "consolidateAiAgentMemories",
                     "consolidateAiAgentMemoryPartition",
                     "cleanMcpToolCalls",
+                    "summarizeQueryUsage",
                     "cleanRateCounters",
                     "cleanApiSourceRateLimits",
                     "rebuildOutdatedApiSourceExplores",
@@ -72699,6 +72811,48 @@
                 "required": ["results", "status"],
                 "type": "object"
             },
+            "Pick_SchedulerGsheetsOptions.gdriveId-or-gdriveName-or-url_": {
+                "properties": {
+                    "url": {
+                        "type": "string"
+                    },
+                    "gdriveId": {
+                        "type": "string"
+                    },
+                    "gdriveName": {
+                        "type": "string"
+                    }
+                },
+                "required": ["url", "gdriveId", "gdriveName"],
+                "type": "object",
+                "description": "From T, pick a set of properties whose keys are in the union K"
+            },
+            "ApiCreateSyncSpreadsheet": {
+                "properties": {
+                    "results": {
+                        "$ref": "#/components/schemas/Pick_SchedulerGsheetsOptions.gdriveId-or-gdriveName-or-url_"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": ["ok"],
+                        "nullable": false
+                    }
+                },
+                "required": ["results", "status"],
+                "type": "object"
+            },
+            "CreateSyncSpreadsheet": {
+                "properties": {
+                    "title": {
+                        "type": "string"
+                    },
+                    "projectUuid": {
+                        "$ref": "#/components/schemas/UUID"
+                    }
+                },
+                "required": ["title", "projectUuid"],
+                "type": "object"
+            },
             "CustomLabel": {
                 "properties": {},
                 "additionalProperties": {
@@ -73504,6 +73658,13 @@
             },
             "SummaryExtraFields": {
                 "properties": {
+                    "baseTableFieldTags": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "description": "Every tag on the base table's own fields; only on a list asked for with them."
+                    },
                     "sqlTable": {
                         "type": "string",
                         "description": "The base table's relation identifier, as the warehouse quotes it; absent when the base table is a query."
@@ -73600,6 +73761,13 @@
                     "sqlTable": {
                         "type": "string",
                         "description": "The base table's relation identifier, as the warehouse quotes it; absent when the base table is a query."
+                    },
+                    "baseTableFieldTags": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "description": "Every tag on the base table's own fields; only on a list asked for with them."
                     }
                 },
                 "type": "object",
@@ -82908,7 +83076,7 @@
     },
     "info": {
         "title": "Lightdash API",
-        "version": "3.493.2",
+        "version": "3.509.2",
         "description": "Open API documentation for all public Lightdash API endpoints. # Authentication Authenticate using the Authorization header with either 'ApiKey <personal-access-token>' or 'Bearer <service-account-token>'. Create a Personal Access Token by following this guide: https://docs.lightdash.com/references/personal_tokens Self-hosted provisioning can use the admin token configured with LD_SETUP_SERVICE_ACCOUNT_TOKEN to create scoped service accounts through the Service Accounts API.\n",
         "license": {
             "name": "MIT"
@@ -108457,6 +108625,14 @@
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "in": "query",
+                        "name": "includeLatestRun",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean"
+                        }
                     }
                 ]
             },
@@ -110109,6 +110285,106 @@
                         "description": "filter by resource UUIDs (comma-separated)",
                         "in": "query",
                         "name": "resourceUuids",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ]
+            }
+        },
+        "/api/v1/schedulers/{schedulerUuid}/history": {
+            "get": {
+                "operationId": "getSingleSchedulerRuns",
+                "responses": {
+                    "200": {
+                        "description": "Ok",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiSchedulerRunsResponse"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiErrorPayload"
+                                }
+                            }
+                        }
+                    }
+                },
+                "summary": "List runs for one scheduler",
+                "tags": ["Schedulers"],
+                "security": [],
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "schedulerUuid",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/components/schemas/UUID"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "pageSize",
+                        "required": false,
+                        "schema": {
+                            "format": "double",
+                            "type": "number"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "page",
+                        "required": false,
+                        "schema": {
+                            "format": "double",
+                            "type": "number"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "searchQuery",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "sortBy",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": ["scheduledTime", "createdAt"]
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "sortDirection",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": ["asc", "desc"]
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "statuses",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "destinations",
                         "required": false,
                         "schema": {
                             "type": "string"
@@ -120031,6 +120307,47 @@
                 "tags": ["Integrations"],
                 "security": [],
                 "parameters": []
+            }
+        },
+        "/api/v1/gdrive/spreadsheets": {
+            "post": {
+                "operationId": "createSyncSpreadsheet",
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiCreateSyncSpreadsheet"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiErrorPayload"
+                                }
+                            }
+                        }
+                    }
+                },
+                "summary": "Create a blank Google spreadsheet for a sync",
+                "tags": ["Integrations"],
+                "security": [],
+                "parameters": [],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CreateSyncSpreadsheet"
+                            }
+                        }
+                    }
+                }
             }
         },
         "/api/v1/gdrive/upload-gsheet": {
