@@ -142,6 +142,7 @@ import {
     GITHUB_MCP_SERVER_URL,
     hasAiAgentAccessToSpace,
     InsufficientGitPermissionsError,
+    IntrinsicUserAttributes,
     InvalidUser,
     isAgentToolName,
     isAiAgentComposerArtifactVizQuery,
@@ -164,6 +165,7 @@ import {
     isSlackPrompt,
     isSqlApprovalToolCall,
     isTaggedForAgent,
+    isThreadPrompt,
     KnexPaginateArgs,
     KnexPaginatedData,
     LightdashUser,
@@ -401,6 +403,7 @@ import {
     ScreenshotContext,
     UnfurlService,
 } from '../../../services/UnfurlService/UnfurlService';
+import type { UserAccessControlOverrides } from '../../../services/UserAttributesService/UserAttributeUtils';
 import { wrapSentryTransaction } from '../../../utils';
 import { type ClientInfo } from '../../../utils/clientHeader';
 import { redactItemsMapSql } from '../../../utils/embedCompiledSql';
@@ -430,6 +433,7 @@ import {
     type AiMcpServerWithSensitiveData,
     type AiPromptResponseState,
     type EmbedThreadScope,
+    type EvalThreadPromptPair,
 } from '../../models/AiAgentModel';
 import { AiAgentReviewClassifierModel } from '../../models/AiAgentReviewClassifierModel';
 import { AiAgentReviewNotificationModel } from '../../models/AiAgentReviewNotificationModel';
@@ -1078,6 +1082,8 @@ type EmbedAiAgentRuntimeOptions = {
     // Source spaces the agent may read but not write to.
     readOnlySpaceUuids: string[];
     userAttributeOverrides: UserAttributeValueMap;
+    // The viewer's email from the token, never the actor's
+    intrinsicUserAttributeOverrides: IntrinsicUserAttributes;
 };
 
 export type SuggestionClientInfo = ClientInfo;
@@ -3825,7 +3831,19 @@ export class AiAgentService extends BaseService {
                 ),
                 userAttributeOverrides:
                     account.access.controls?.userAttributes ?? {},
+                intrinsicUserAttributeOverrides:
+                    account.access.controls?.intrinsicUserAttributes ?? {},
             },
+        };
+    }
+
+    private static getAttributeOverrides(
+        runtimeOptions: EmbedAiAgentRuntimeOptions | null | undefined,
+    ): UserAccessControlOverrides {
+        return {
+            userAttributeOverrides: runtimeOptions?.userAttributeOverrides,
+            intrinsicUserAttributeOverrides:
+                runtimeOptions?.intrinsicUserAttributeOverrides,
         };
     }
 
@@ -4883,7 +4901,7 @@ export class AiAgentService extends BaseService {
         // envelope): pivot derivation follows the type's schema instead of
         // the builtin groupBy path.
         customChartType?: DataAppVizChart,
-        userAttributeOverrides?: UserAttributeValueMap,
+        attributeOverrides: UserAccessControlOverrides = {},
         account: RegisteredAccount = fromSession(user),
     ) {
         const explore = await this.getExplore(
@@ -4953,7 +4971,7 @@ export class AiAgentService extends BaseService {
                 querySurface,
                 pivotConfiguration,
                 parameters: parameters ?? undefined,
-                userAttributeOverrides,
+                ...attributeOverrides,
             },
         );
 
@@ -4994,7 +5012,7 @@ export class AiAgentService extends BaseService {
         projectUuid: string,
         toolArgs: ToolRunQueryArgsTransformed,
         querySurface: QuerySurface,
-        userAttributeOverrides?: UserAttributeValueMap,
+        attributeOverrides: UserAccessControlOverrides = {},
         account: RegisteredAccount = fromSession(user),
     ) {
         const mergeQuery = await this.buildAiMergeQuery(
@@ -5010,7 +5028,7 @@ export class AiAgentService extends BaseService {
             querySurface,
             parameters: toolArgs.queryConfig.parameters ?? undefined,
             mode: { type: 'interactive' },
-            userAttributeOverrides,
+            ...attributeOverrides,
         });
         if (outcome.outcome === 'refused') {
             throw new ParameterError(formatMergeQueryRefusal(outcome.errors), {
@@ -11432,7 +11450,7 @@ export class AiAgentService extends BaseService {
                 projectUuid,
                 parsed,
                 await this.getArtifactQuerySurface(artifact.promptUuid),
-                runtimeOptions?.userAttributeOverrides,
+                AiAgentService.getAttributeOverrides(runtimeOptions),
                 account,
             );
             this.analytics.track({
@@ -11505,6 +11523,8 @@ export class AiAgentService extends BaseService {
                     parameters: {},
                     userAttributeOverrides:
                         runtimeOptions?.userAttributeOverrides ?? {},
+                    intrinsicUserAttributeOverrides:
+                        runtimeOptions?.intrinsicUserAttributeOverrides ?? null,
                     invalidateCache: false,
                     plans: {},
                     authority: REQUEST_AUTHORITY,
@@ -11659,7 +11679,7 @@ export class AiAgentService extends BaseService {
             parsedVizConfig.parameters,
             await this.getArtifactQuerySurface(artifact.promptUuid),
             customChartType,
-            runtimeOptions?.userAttributeOverrides,
+            AiAgentService.getAttributeOverrides(runtimeOptions),
             account,
         );
 
@@ -11834,7 +11854,7 @@ export class AiAgentService extends BaseService {
             parsedVizConfig.parameters,
             await this.getArtifactQuerySurface(artifact.promptUuid),
             undefined,
-            runtimeOptions?.userAttributeOverrides,
+            AiAgentService.getAttributeOverrides(runtimeOptions),
             account,
         );
 
@@ -12195,6 +12215,9 @@ export class AiAgentService extends BaseService {
                         parameters: {},
                         userAttributeOverrides:
                             runtimeOptions?.userAttributeOverrides ?? {},
+                        intrinsicUserAttributeOverrides:
+                            runtimeOptions?.intrinsicUserAttributeOverrides ??
+                            null,
                         invalidateCache: false,
                         plans: {},
                         authority: REQUEST_AUTHORITY,
@@ -14902,8 +14925,9 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                             projectUuid,
                             mergeQuery,
                             parameters,
-                            userAttributeOverrides:
-                                runtimeOptions?.userAttributeOverrides,
+                            ...AiAgentService.getAttributeOverrides(
+                                runtimeOptions,
+                            ),
                         }),
                 });
             },
@@ -15012,8 +15036,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                 options?.runtimeOptions?.readOnlySpaceUuids ?? [],
             threadBinding,
             sqlScope,
-            userAttributeOverrides:
-                options?.runtimeOptions?.userAttributeOverrides,
+            ...AiAgentService.getAttributeOverrides(options?.runtimeOptions),
             agentUuid: runtimeAgentSettings.uuid,
             threadUuid: prompt.threadUuid,
             promptUuid: prompt.promptUuid,
@@ -15763,6 +15786,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
             }),
             getProjectParameterDefinitions:
                 toolsRuntime.getProjectParameterDefinitions,
+            getQueryTimezone: toolsRuntime.getQueryTimezone,
             getProjectContextDocument,
             getAiAgentMemoryContextEntries,
             incrementAiAgentMemoryPulls,
@@ -18005,6 +18029,11 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                         user,
                         featureFlagId: FeatureFlags.AiFilterExpressions,
                     });
+                const filterTimezone =
+                    await this.projectService.getAiFilterTimezone(
+                        user,
+                        prompt.projectUuid,
+                    );
                 const enableAskUser =
                     canOfferAskUser(prompt, responseExecution.mode) &&
                     (turnSetup.asksWithoutFlag ||
@@ -18171,6 +18200,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                     listExplores,
                     getExplore,
                     getProjectParameterDefinitions,
+                    getQueryTimezone,
                     getProjectContextDocument,
                     getAiAgentMemoryContextEntries,
                     incrementAiAgentMemoryPulls,
@@ -18540,6 +18570,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                     enableReadPinnedThread: pinnedThreadUuids.length > 0,
                     enableAskUser,
                     enableFilterExpressions: filterExpressionsEnabled,
+                    filterTimezone,
                     repoFsRoot,
                     repoFsSupportsCodeSearch,
                     canRunSql,
@@ -18684,6 +18715,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
                     listExplores,
                     getExplore,
                     getProjectParameterDefinitions,
+                    getQueryTimezone,
                     getProjectContextDocument,
                     getAiAgentMemoryContextEntries,
                     incrementAiAgentMemoryPulls,
@@ -25307,14 +25339,76 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
 
     // Evaluation methods
 
+    private static toThreadPromptPairKey(
+        threadUuid: string,
+        promptUuid: string,
+    ): string {
+        return `${threadUuid.toLowerCase()}:${promptUuid.toLowerCase()}`;
+    }
+
+    private async assertEvalThreadPromptsBelongToAgent(
+        organizationUuid: string,
+        agentUuid: string,
+        pairs: EvalThreadPromptPair[],
+    ): Promise<void> {
+        if (pairs.length === 0) return;
+
+        const uniquePairs = new Map<string, EvalThreadPromptPair>();
+        for (const pair of pairs) {
+            if (!pair.threadUuid || !pair.promptUuid) {
+                throw new NotFoundError(
+                    'Thread prompt not found for this agent',
+                );
+            }
+            uniquePairs.set(
+                AiAgentService.toThreadPromptPairKey(
+                    pair.threadUuid,
+                    pair.promptUuid,
+                ),
+                {
+                    threadUuid: pair.threadUuid,
+                    promptUuid: pair.promptUuid,
+                },
+            );
+        }
+
+        const existingPairs =
+            await this.aiAgentModel.findExistingThreadPromptPairs({
+                organizationUuid,
+                agentUuid,
+                pairs: Array.from(uniquePairs.values()),
+            });
+        const existingKeys = new Set(
+            existingPairs.map(({ threadUuid, promptUuid }) =>
+                AiAgentService.toThreadPromptPairKey(threadUuid, promptUuid),
+            ),
+        );
+        for (const key of uniquePairs.keys()) {
+            if (!existingKeys.has(key)) {
+                throw new NotFoundError(
+                    'Thread prompt not found for this agent',
+                );
+            }
+        }
+    }
+
     async createEval(
         user: SessionUser,
         projectUuid: string,
         agentUuid: string,
         data: ApiCreateEvaluationRequest,
     ) {
-        // Reuse existing access control
-        const agent = await this.getAgent(user, agentUuid, projectUuid);
+        const agent = await this.assertCanManageAgent(
+            user,
+            agentUuid,
+            projectUuid,
+        );
+
+        await this.assertEvalThreadPromptsBelongToAgent(
+            agent.organizationUuid,
+            agentUuid,
+            data.prompts.filter(isThreadPrompt),
+        );
 
         const evaluation = await this.aiAgentModel.createEval(
             agentUuid,
@@ -25347,7 +25441,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         agentUuid: string,
         evalUuid: string,
     ) {
-        await this.getAgent(user, agentUuid, projectUuid);
+        await this.assertCanManageAgent(user, agentUuid, projectUuid);
 
         const evaluation = await this.aiAgentModel.getEval({
             agentUuid,
@@ -25362,7 +25456,7 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         projectUuid: string,
         agentUuid: string,
     ): Promise<AiAgentEvaluationSummary[]> {
-        await this.getAgent(user, agentUuid, projectUuid);
+        await this.assertCanManageAgent(user, agentUuid, projectUuid);
         return this.aiAgentModel.getEvalsByAgent(agentUuid);
     }
 
@@ -25372,12 +25466,22 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         agentUuid: string,
         evalUuid: string,
     ): Promise<AiAgentEvaluationRun> {
-        const agent = await this.getAgent(user, agentUuid, projectUuid);
+        const agent = await this.assertCanManageAgent(
+            user,
+            agentUuid,
+            projectUuid,
+        );
 
         const evaluation = await this.aiAgentModel.getEval({
             agentUuid,
             evalUuid,
         });
+
+        await this.assertEvalThreadPromptsBelongToAgent(
+            agent.organizationUuid,
+            agentUuid,
+            evaluation.prompts.filter((prompt) => prompt.type === 'thread'),
+        );
 
         const evalRun = await this.aiAgentModel.createEvalRun(evalUuid);
 
@@ -25395,52 +25499,114 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
             },
         });
 
-        // Create threads, prompts, and schedule jobs for each eval prompt
-        const promises = evaluation.prompts.map(async (evalPrompt) => {
-            let thread: AiAgentThreadSummary;
+        // Create all result rows before enqueuing jobs so no worker can mark
+        // the run completed before sibling rows exist.
+        const createdResults: Array<{
+            resultUuid: string;
+            threadUuid: string;
+        }> = [];
+        const enqueuedResultUuids = new Set<string>();
 
-            if (evalPrompt.type === 'thread') {
-                thread = await this.cloneThread(
-                    user,
-                    agentUuid,
-                    evalPrompt.threadUuid,
-                    evalPrompt.promptUuid,
-                    { createdFrom: 'evals' },
-                );
-            } else if (evalPrompt.type === 'string') {
-                thread = await this.createAgentThread(
-                    user,
-                    agentUuid,
-                    {
-                        prompt: evalPrompt.prompt,
-                    },
-                    'evals',
-                );
-            } else {
-                throw new Error(
-                    'Evaluation prompt must be either string or thread type',
-                );
+        try {
+            const preparedOutcomes = await Promise.allSettled(
+                evaluation.prompts.map(async (evalPrompt) => {
+                    let thread: AiAgentThreadSummary;
+
+                    if (evalPrompt.type === 'thread') {
+                        thread = await this.cloneThread(
+                            user,
+                            agentUuid,
+                            evalPrompt.threadUuid,
+                            evalPrompt.promptUuid,
+                            { createdFrom: 'evals' },
+                        );
+                    } else if (evalPrompt.type === 'string') {
+                        thread = await this.createAgentThread(
+                            user,
+                            agentUuid,
+                            {
+                                prompt: evalPrompt.prompt,
+                            },
+                            'evals',
+                        );
+                    } else {
+                        throw new Error(
+                            'Evaluation prompt must be either string or thread type',
+                        );
+                    }
+
+                    const resultUuid =
+                        await this.aiAgentModel.createEvalRunResult(
+                            evalRun.runUuid,
+                            evalPrompt.evalPromptUuid,
+                            thread.uuid,
+                        );
+                    const entry = { resultUuid, threadUuid: thread.uuid };
+                    createdResults.push(entry);
+                    return entry;
+                }),
+            );
+            const prepareFailure = preparedOutcomes.find(
+                (outcome): outcome is PromiseRejectedResult =>
+                    outcome.status === 'rejected',
+            );
+            if (prepareFailure) {
+                throw prepareFailure.reason;
             }
 
-            const resultUuid = await this.aiAgentModel.createEvalRunResult(
-                evalRun.runUuid,
-                evalPrompt.evalPromptUuid,
-                thread.uuid,
+            const enqueueOutcomes = await Promise.allSettled(
+                createdResults.map(async ({ resultUuid, threadUuid }) => {
+                    await this.schedulerClient.aiAgentEvalResult({
+                        evalRunResultUuid: resultUuid,
+                        evalRunUuid: evalRun.runUuid,
+                        userUuid: user.userUuid,
+                        organizationUuid: agent.organizationUuid,
+                        projectUuid: agent.projectUuid,
+                        agentUuid,
+                        threadUuid,
+                    });
+                    enqueuedResultUuids.add(resultUuid);
+                }),
             );
-
-            // Schedule a job for this specific result
-            await this.schedulerClient.aiAgentEvalResult({
-                evalRunResultUuid: resultUuid,
-                evalRunUuid: evalRun.runUuid,
-                userUuid: user.userUuid,
-                organizationUuid: agent.organizationUuid,
-                projectUuid: agent.projectUuid,
-                agentUuid,
-                threadUuid: thread.uuid,
-            });
-        });
-
-        await Promise.all(promises);
+            const enqueueFailure = enqueueOutcomes.find(
+                (outcome): outcome is PromiseRejectedResult =>
+                    outcome.status === 'rejected',
+            );
+            if (enqueueFailure) {
+                throw enqueueFailure.reason;
+            }
+        } catch (error) {
+            const failedAt = new Date();
+            const errorMessage = getErrorMessage(error);
+            const cleanupTasks: Array<Promise<unknown>> = [
+                ...createdResults
+                    .filter(
+                        ({ resultUuid }) =>
+                            !enqueuedResultUuids.has(resultUuid),
+                    )
+                    .map(({ resultUuid }) =>
+                        this.aiAgentModel.updateEvalRunResult(resultUuid, {
+                            status: 'failed',
+                            errorMessage,
+                            completedAt: failedAt,
+                        }),
+                    ),
+                this.aiAgentModel.updateEvalRunStatus(
+                    evalRun.runUuid,
+                    'failed',
+                    failedAt,
+                ),
+            ];
+            const cleanupOutcomes = await Promise.allSettled(cleanupTasks);
+            for (const outcome of cleanupOutcomes) {
+                if (outcome.status === 'rejected') {
+                    Logger.error(
+                        `Failed to clean up evaluation run ${evalRun.runUuid} after setup error: ${getErrorMessage(outcome.reason)}`,
+                    );
+                }
+            }
+            throw error;
+        }
 
         return this.aiAgentModel.getEvalRunWithResults(evalRun.runUuid)!;
     }
@@ -25452,7 +25618,11 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         evalUuid: string,
         paginateArgs?: KnexPaginateArgs,
     ) {
-        await this.getAgent(user, agentUuid, projectUuid);
+        await this.assertCanManageAgent(user, agentUuid, projectUuid);
+        await this.aiAgentModel.getEval({
+            agentUuid,
+            evalUuid,
+        });
 
         return this.aiAgentModel.getEvalRuns(evalUuid, paginateArgs);
     }
@@ -25464,9 +25634,9 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         evalUuid: string,
         runUuid: string,
     ) {
-        await this.getAgent(user, agentUuid, projectUuid);
+        await this.assertCanManageAgent(user, agentUuid, projectUuid);
 
-        const evalData = await this.aiAgentModel.getEval({
+        await this.aiAgentModel.getEval({
             agentUuid,
             evalUuid,
         });
@@ -25486,13 +25656,24 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         evalUuid: string,
         data: ApiUpdateEvaluationRequest,
     ) {
-        // Check access to agent
-        await this.getAgent(user, agentUuid, projectUuid);
+        const agent = await this.assertCanManageAgent(
+            user,
+            agentUuid,
+            projectUuid,
+        );
 
         await this.aiAgentModel.getEval({
             agentUuid,
             evalUuid,
         });
+
+        if (data.prompts !== undefined) {
+            await this.assertEvalThreadPromptsBelongToAgent(
+                agent.organizationUuid,
+                agentUuid,
+                data.prompts.filter(isThreadPrompt),
+            );
+        }
 
         return this.aiAgentModel.updateEval(evalUuid, data);
     }
@@ -25504,13 +25685,22 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         evalUuid: string,
         data: ApiAppendEvaluationRequest,
     ) {
-        // Check access to agent
-        const agent = await this.getAgent(user, agentUuid, projectUuid);
+        const agent = await this.assertCanManageAgent(
+            user,
+            agentUuid,
+            projectUuid,
+        );
 
-        const evaluation = await this.aiAgentModel.getEval({
+        await this.aiAgentModel.getEval({
             agentUuid,
             evalUuid,
         });
+
+        await this.assertEvalThreadPromptsBelongToAgent(
+            agent.organizationUuid,
+            agentUuid,
+            data.prompts.filter(isThreadPrompt),
+        );
 
         const result = await this.aiAgentModel.appendToEval(evalUuid, data);
 
@@ -25536,10 +25726,9 @@ ${lines.join('\n')}${guidanceSection}${inlinedSection}`;
         agentUuid: string,
         evalUuid: string,
     ) {
-        // Check access to agent
-        await this.getAgent(user, agentUuid, projectUuid);
+        await this.assertCanManageAgent(user, agentUuid, projectUuid);
 
-        const evaluation = await this.aiAgentModel.getEval({
+        await this.aiAgentModel.getEval({
             agentUuid,
             evalUuid,
         });

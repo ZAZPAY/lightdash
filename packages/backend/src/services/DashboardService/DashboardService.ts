@@ -49,11 +49,12 @@ import {
     isExploreError,
     isJwtUser,
     isMergeMetricSource,
-    isTodayParameterDefault,
+    isRelativeParameterDefault,
     isUserWithOrg,
     isValidDashboardTilePositions,
     isValidFrequency,
     isValidTimezone,
+    JobPriority,
     KnexPaginateArgs,
     KnexPaginatedData,
     NotFoundError,
@@ -508,6 +509,7 @@ export class DashboardService
         const { jobId } = await this.schedulerClient.scheduleTask(
             SCHEDULER_TASKS.EXPORT_CONTENT,
             payload,
+            JobPriority.HIGH,
         );
 
         return { jobId };
@@ -1091,17 +1093,6 @@ export class DashboardService
      * explore without compiling. A tile that can't be loaded or viewed
      * reports its own error.
      */
-    async areDashboardControlsEnabled(
-        user: SessionUser,
-        organizationUuid: string,
-    ): Promise<boolean> {
-        const { enabled } = await this.featureFlagModel.get({
-            user: { organizationUuid, userUuid: user.userUuid },
-            featureFlagId: FeatureFlags.DashboardControls,
-        });
-        return enabled;
-    }
-
     async getTileParameterReferences(
         account: Account,
         projectUuid: string,
@@ -1111,18 +1102,6 @@ export class DashboardService
             throw new ParameterError(
                 `A request can list the parameters of at most ${MAX_PARAMETER_REFERENCE_TILES} tiles`,
             );
-        }
-        const { enabled } = await this.featureFlagModel.get({
-            user: {
-                organizationUuid: account.organization.organizationUuid,
-                userUuid: account.isRegisteredUser()
-                    ? account.user.id
-                    : undefined,
-            },
-            featureFlagId: FeatureFlags.DashboardControls,
-        });
-        if (!enabled) {
-            throw new ForbiddenError('Dashboard controls are not enabled');
         }
         const sources = isJwtUser(account)
             ? await this.getEmbedDashboardTileSources(
@@ -1193,7 +1172,7 @@ export class DashboardService
                     result.parameterDefinitions,
                 ),
             },
-            timezone: await this.getTodayDefaultTimezone(
+            timezone: await this.getRelativeDefaultTimezone(
                 projectUuid,
                 result.parameterDefinitions,
             ),
@@ -1300,7 +1279,7 @@ export class DashboardService
             savedValues:
                 convertDashboardParametersToValuesMap(dashboard.parameters) ??
                 {},
-            timezone: await this.getTodayDefaultTimezone(
+            timezone: await this.getRelativeDefaultTimezone(
                 projectUuid,
                 definitions,
             ),
@@ -1310,12 +1289,12 @@ export class DashboardService
         }));
     }
 
-    // A `today` default resolves in the project's query timezone; only looked up when needed
-    private async getTodayDefaultTimezone(
+    // A `today` or relative default resolves in the project's query timezone; only looked up when needed
+    private async getRelativeDefaultTimezone(
         projectUuid: string,
         definitions: ParameterDefinitions,
     ): Promise<string | undefined> {
-        return Object.values(definitions).some(isTodayParameterDefault)
+        return Object.values(definitions).some(isRelativeParameterDefault)
             ? this.projectService.getQueryTimezoneForProject(projectUuid)
             : undefined;
     }
@@ -2398,40 +2377,16 @@ export class DashboardService
             slug: generateSlug(dashboard.name),
         };
         if (dashboard.config?.parameterControls !== undefined) {
-            const { enabled } = await this.featureFlagModel.get({
-                user: {
-                    organizationUuid: space.organizationUuid,
-                    userUuid: user.userUuid,
-                },
-                featureFlagId: FeatureFlags.DashboardControls,
-            });
-            if (enabled) {
-                const controls = dashboard.config.parameterControls;
-                const config = validateAndPruneDashboardConfig(
-                    dashboard.config,
-                    dashboard.tiles,
-                );
-                createDashboard = {
-                    ...createDashboard,
-                    config,
-                    parameters: getParameterMirror(controls),
-                };
-            } else {
-                const { parameterControls: _ignored, ...config } =
-                    dashboard.config;
-                createDashboard = { ...createDashboard, config };
-            }
-        }
-        if (
-            createDashboard.config?.controlOrder !== undefined &&
-            !(await this.areDashboardControlsEnabled(
-                user,
-                space.organizationUuid,
-            ))
-        ) {
-            const { controlOrder: _ignored, ...config } =
-                createDashboard.config;
-            createDashboard = { ...createDashboard, config };
+            const controls = dashboard.config.parameterControls;
+            const config = validateAndPruneDashboardConfig(
+                dashboard.config,
+                dashboard.tiles,
+            );
+            createDashboard = {
+                ...createDashboard,
+                config,
+                parameters: getParameterMirror(controls),
+            };
         }
         DashboardService.assertControlOrder(
             createDashboard.config?.controlOrder,
@@ -3280,14 +3235,7 @@ export class DashboardService
             const savedControls =
                 existingDashboardDao.config?.parameterControls;
             if (incomingControls !== undefined || savedControls !== undefined) {
-                const { enabled } = await this.featureFlagModel.get({
-                    user: {
-                        organizationUuid: existingDashboardDao.organizationUuid,
-                        userUuid: user.userUuid,
-                    },
-                    featureFlagId: FeatureFlags.DashboardControls,
-                });
-                if (enabled && incomingControls !== undefined) {
+                if (incomingControls !== undefined) {
                     validateAndPruneDashboardConfig(
                         incomingFields.config,
                         incomingFields.tiles,
@@ -3318,26 +3266,12 @@ export class DashboardService
         ) {
             const incomingOrder = dashboardFields.config.controlOrder;
             const savedOrder = existingDashboardDao.config?.controlOrder;
-            // A flag-off editor's save never erases or rewrites the stored order
-            if (
-                (incomingOrder !== undefined || savedOrder !== undefined) &&
-                !(
-                    incomingOrder !== undefined &&
-                    (await this.areDashboardControlsEnabled(
-                        user,
-                        existingDashboardDao.organizationUuid,
-                    ))
-                )
-            ) {
-                const { controlOrder: _ignored, ...config } =
-                    dashboardFields.config;
+            if (incomingOrder === undefined && savedOrder !== undefined) {
                 dashboardFields = {
                     ...dashboardFields,
                     config: {
-                        ...config,
-                        ...(savedOrder !== undefined && {
-                            controlOrder: savedOrder,
-                        }),
+                        ...dashboardFields.config,
+                        controlOrder: savedOrder,
                     },
                 };
             }

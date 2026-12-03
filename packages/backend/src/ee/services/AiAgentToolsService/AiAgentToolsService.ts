@@ -45,6 +45,7 @@ import {
     getSqlApprovalNodes,
     getTileControl,
     getValidAiQueryLimit,
+    IntrinsicUserAttributes,
     isDashboardChartTileType,
     isDashboardComposerChartTile,
     isDashboardSqlChartTile,
@@ -363,6 +364,8 @@ export type AiAgentToolsRuntimeContext = {
     threadBinding: AiThreadBinding | null;
     sqlScope?: AgentSqlScope | null;
     userAttributeOverrides?: UserAttributeValueMap;
+    /** Replaces the actor's intrinsic attributes (e.g. an embed viewer's email). */
+    intrinsicUserAttributeOverrides?: IntrinsicUserAttributes | null;
     agentUuid?: string;
     threadUuid?: string;
     promptUuid?: string;
@@ -408,6 +411,7 @@ export type AiAgentToolsRuntime = {
     ) => Promise<void>;
     listExplores: ListExploresFn;
     getProjectParameterDefinitions: () => Promise<ParameterDefinitions>;
+    getQueryTimezone: () => Promise<string>;
     getExplore: GetExploreFn;
     findExplores: FindExploresFn;
     listCustomChartTypes: ListCustomChartTypesFn;
@@ -462,6 +466,7 @@ const AGENT_RUNTIME_TOOL_NAMES = {
     recordSqlChartRefusal: null,
     listExplores: 'findExplores',
     getProjectParameterDefinitions: 'getProjectInfo',
+    getQueryTimezone: 'getProjectInfo',
     getExplore: 'findExplores',
     findExplores: 'findExplores',
     listCustomChartTypes: 'findCustomChartTypes',
@@ -1124,6 +1129,10 @@ export class AiAgentToolsService extends BaseService {
             listExplores: () => this.listExplores(context),
             getProjectParameterDefinitions: () =>
                 this.getProjectParameterDefinitions(context),
+            getQueryTimezone: () =>
+                this.projectService.getQueryTimezoneForProject(
+                    context.projectUuid,
+                ),
             getExplore: (args) => this.getExploreForRuntime(context, args),
             findExplores: (args) => this.findExplores(context, args),
             listCustomChartTypes: () => this.listCustomChartTypes(context),
@@ -2204,30 +2213,26 @@ export class AiAgentToolsService extends BaseService {
                             slug.includes(searchQuery)
                         );
                     })
-                    .map(
-                        (space): FindContentResult => ({
-                            contentType: 'space',
-                            uuid: space.uuid,
-                            name: space.name,
-                            slug: getContentAsCodePathFromLtreePath(space.path),
-                            search_rank:
-                                space.name.toLowerCase() === searchQuery
-                                    ? 1
-                                    : 0,
-                            chartCount: space.chartCount,
-                            dashboardCount: space.dashboardCount,
-                            childSpaceCount: space.childSpaceCount,
-                            appCount: space.appCount,
-                            directAccess:
-                                space.userAccess?.hasDirectAccess === true,
-                            canEdit: editableSpaceUuids.has(space.uuid),
-                            space: AiAgentToolsService.getSpaceMetadata(
-                                space,
-                                spacesByPath,
-                            ),
-                            verification: null,
-                        }),
-                    );
+                    .map((space): FindContentResult => ({
+                        contentType: 'space',
+                        uuid: space.uuid,
+                        name: space.name,
+                        slug: getContentAsCodePathFromLtreePath(space.path),
+                        search_rank:
+                            space.name.toLowerCase() === searchQuery ? 1 : 0,
+                        chartCount: space.chartCount,
+                        dashboardCount: space.dashboardCount,
+                        childSpaceCount: space.childSpaceCount,
+                        appCount: space.appCount,
+                        directAccess:
+                            space.userAccess?.hasDirectAccess === true,
+                        canEdit: editableSpaceUuids.has(space.uuid),
+                        space: AiAgentToolsService.getSpaceMetadata(
+                            space,
+                            spacesByPath,
+                        ),
+                        verification: null,
+                    }));
 
                 const documentResults =
                     context.source === 'mcp' || context.enableDocuments
@@ -5469,6 +5474,8 @@ export class AiAgentToolsService extends BaseService {
                             parameters,
                             userAttributeOverrides:
                                 context.userAttributeOverrides,
+                            intrinsicUserAttributeOverrides:
+                                context.intrinsicUserAttributeOverrides,
                             ...(context.invalidateQueryCache
                                 ? { invalidateCache: true }
                                 : {}),
@@ -5531,6 +5538,10 @@ export class AiAgentToolsService extends BaseService {
                             limit,
                             context: context.defaultQueryExecutionContext,
                             querySurface: context.querySurface,
+                            userAttributeOverrides:
+                                context.userAttributeOverrides,
+                            intrinsicUserAttributeOverrides:
+                                context.intrinsicUserAttributeOverrides,
                             ...(context.invalidateQueryCache
                                 ? { invalidateCache: true }
                                 : {}),
@@ -5597,6 +5608,9 @@ export class AiAgentToolsService extends BaseService {
                         limit,
                         context: context.defaultQueryExecutionContext,
                         querySurface: context.querySurface,
+                        userAttributeOverrides: context.userAttributeOverrides,
+                        intrinsicUserAttributeOverrides:
+                            context.intrinsicUserAttributeOverrides,
                         ...(context.invalidateQueryCache
                             ? { invalidateCache: true }
                             : {}),
@@ -5716,6 +5730,9 @@ export class AiAgentToolsService extends BaseService {
                         limit,
                         context: context.defaultQueryExecutionContext,
                         querySurface: context.querySurface,
+                        userAttributeOverrides: context.userAttributeOverrides,
+                        intrinsicUserAttributeOverrides:
+                            context.intrinsicUserAttributeOverrides,
                     });
 
                 return this.waitForSqlResults(context, queryUuid, limit);
@@ -5775,6 +5792,9 @@ export class AiAgentToolsService extends BaseService {
                     limit: effectiveLimit,
                     context: context.defaultQueryExecutionContext,
                     querySurface: context.querySurface,
+                    userAttributeOverrides: context.userAttributeOverrides,
+                    intrinsicUserAttributeOverrides:
+                        context.intrinsicUserAttributeOverrides,
                     ...(context.invalidateQueryCache
                         ? { invalidateCache: true }
                         : {}),
@@ -5980,6 +6000,11 @@ export class AiAgentToolsService extends BaseService {
                 assertRegisteredAccount(account);
                 await context.onWarehouseQuery?.();
                 const invalidateCache = context.invalidateQueryCache ?? false;
+                const attributeOverrides = {
+                    userAttributeOverrides: context.userAttributeOverrides,
+                    intrinsicUserAttributeOverrides:
+                        context.intrinsicUserAttributeOverrides,
+                };
                 const { queries } =
                     tile === null
                         ? await this.composerChartService.runChart(
@@ -5990,12 +6015,14 @@ export class AiAgentToolsService extends BaseService {
                                   invalidateCache,
                               },
                               QueryExecutionContext.AI,
+                              attributeOverrides,
                           )
                         : await this.composerChartService.runWithSavedDashboardState(
                               account,
                               context.projectUuid,
                               summary.uuid,
                               { ...tile, invalidateCache },
+                              attributeOverrides,
                           );
                 const terminal = queries.find(
                     ({ nodeId }) => nodeId === summary.terminalNodeId,
@@ -6246,6 +6273,8 @@ export class AiAgentToolsService extends BaseService {
                             parameters: {},
                             userAttributeOverrides:
                                 context.userAttributeOverrides ?? {},
+                            intrinsicUserAttributeOverrides:
+                                context.intrinsicUserAttributeOverrides ?? null,
                             invalidateCache:
                                 context.invalidateQueryCache ?? false,
                             aiAttribution: {
@@ -6899,12 +6928,10 @@ export class AiAgentToolsService extends BaseService {
                                 read.catalog[table.database]?.[table.schema]?.[
                                     table.table
                                 ] ?? {},
-                            ).map(
-                                ([name, type]): WarehouseColumn => ({
-                                    name,
-                                    type: String(type),
-                                }),
-                            ),
+                            ).map(([name, type]): WarehouseColumn => ({
+                                name,
+                                type: String(type),
+                            })),
                         })),
                     );
                 }
@@ -7038,6 +7065,8 @@ export class AiAgentToolsService extends BaseService {
                                   querySurface: context.querySurface,
                                   userAttributeOverrides:
                                       context.userAttributeOverrides,
+                                  intrinsicUserAttributeOverrides:
+                                      context.intrinsicUserAttributeOverrides,
                               },
                           )
                         : await this.projectService.searchFieldUniqueValues(
@@ -7053,6 +7082,7 @@ export class AiAgentToolsService extends BaseService {
                               context.userAttributeOverrides,
                               queryContext,
                               context.querySurface,
+                              context.intrinsicUserAttributeOverrides,
                           );
                 const output =
                     context.source === 'mcp' ? results : results.results;
@@ -7533,20 +7563,18 @@ export class AiAgentToolsService extends BaseService {
                     !space.parentSpaceUuid ||
                     !visibleSpaceUuids.has(space.parentSpaceUuid),
             )
-            .map(
-                (space): AgentListContentItem => ({
-                    contentType: ContentType.SPACE,
-                    name: space.name,
-                    slug: getContentAsCodePathFromLtreePath(space.path),
-                    href: AiAgentToolsService.getSpaceUrl(context, space.uuid),
-                    chartCount: space.chartCount,
-                    dashboardCount: space.dashboardCount,
-                    childSpaceCount: space.childSpaceCount,
-                    appCount: space.appCount,
-                    directAccess: space.userAccess?.hasDirectAccess === true,
-                    canEdit: editableSpaceUuids.has(space.uuid),
-                }),
-            );
+            .map((space): AgentListContentItem => ({
+                contentType: ContentType.SPACE,
+                name: space.name,
+                slug: getContentAsCodePathFromLtreePath(space.path),
+                href: AiAgentToolsService.getSpaceUrl(context, space.uuid),
+                chartCount: space.chartCount,
+                dashboardCount: space.dashboardCount,
+                childSpaceCount: space.childSpaceCount,
+                appCount: space.appCount,
+                directAccess: space.userAccess?.hasDirectAccess === true,
+                canEdit: editableSpaceUuids.has(space.uuid),
+            }));
 
         return AiAgentToolsService.paginateListContent(items, page, pageSize);
     }
