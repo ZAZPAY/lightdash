@@ -1339,3 +1339,4 @@ export * from './dbt/validateDbtText';
 export * from './dbt/lintDbtYaml';
 // ZAZPAY fork module
 export * from './zazpay/pvProvisioning';
+export * from './zazpay/slackWorkspaces';

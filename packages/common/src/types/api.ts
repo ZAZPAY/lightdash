@@ -147,6 +147,7 @@ import {
     type PvProvisioningOptions,
     type PvProvisionUserResult,
 } from '../zazpay/pvProvisioning';
+import { type ZazpaySlackWorkspaces } from '../zazpay/slackWorkspaces';
 import {
     type AgentCapabilityPolicy,
     type AgentCapabilityPolicyOverview,
@@ -1509,6 +1510,7 @@ type ApiResults =
     // ZAZPAY fork module
     | PvProvisioningOptions
     | PvProvisionUserResult
+    | ZazpaySlackWorkspaces
     | ApiQueryCostEstimateResponse['results']
     | ApiAppStateAdminOverviewResponse['results']
     | ApiAppStateHistoryResponse['results']

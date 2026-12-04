@@ -27,6 +27,9 @@ import { QuerySourceService } from '../services/QuerySourceService/QuerySourceSe
 import { ApiQuerySource } from '../services/QuerySourceService/sources/ApiQuerySource';
 import { RolesService } from '../services/RolesService/RolesService';
 import { EncryptionUtil } from '../utils/EncryptionUtil/EncryptionUtil';
+import { ZazpayOpenIdIdentityModel } from '../zazpay/slackWorkspaces/ZazpayOpenIdIdentityModel';
+import { ZazpaySlackAuthenticationModel } from '../zazpay/slackWorkspaces/ZazpaySlackAuthenticationModel';
+import { ZazpaySlackClient } from '../zazpay/slackWorkspaces/ZazpaySlackClient';
 import { failInFlightAiAgentStreams } from './aiAgentShutdown';
 import { AiModelCatalog } from './clients/Ai/AiModelCatalog';
 import {
@@ -36,7 +39,6 @@ import {
 import { ChartRegistryClient } from './clients/ChartRegistryClient';
 import { GithubReleaseNotesClient } from './clients/GithubReleaseNotes/GithubReleaseNotesClient';
 import LicenseClient from './clients/License/LicenseClient';
-import { CommercialSlackClient } from './clients/Slack/SlackClient';
 import { AiAgentDocumentModel } from './models/AiAgentDocumentModel';
 import { AiAgentMemoryModel } from './models/AiAgentMemoryModel';
 import { AiAgentModel } from './models/AiAgentModel';
@@ -1995,8 +1997,11 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                 }),
             embedModel: ({ database }) => new EmbedModel({ database }),
             mcpContextModel: ({ database }) => new McpContextModel(database),
+            // ZAZPAY fork: one Slack workspace per project (zazpay/slackWorkspaces).
             slackAuthenticationModel: ({ database }) =>
-                new CommercialSlackAuthenticationModel({ database }),
+                new ZazpaySlackAuthenticationModel({ database }),
+            openIdIdentityModel: ({ database }) =>
+                new ZazpayOpenIdIdentityModel({ database }),
             serviceAccountModel: ({ database }) =>
                 new ServiceAccountModel({
                     database,
@@ -2184,12 +2189,13 @@ export async function getEnterpriseAppArguments(): Promise<EnterpriseAppArgument
                     analytics: context.lightdashAnalytics,
                     schedulerModel: models.getSchedulerModel(),
                 }),
+            // ZAZPAY fork: one Slack workspace per project (zazpay/slackWorkspaces).
             slackClient: ({ context, models, repository }) =>
-                new CommercialSlackClient({
+                new ZazpaySlackClient({
                     analytics: context.lightdashAnalytics,
                     lightdashConfig: context.lightdashConfig,
                     slackAuthenticationModel:
-                        models.getSlackAuthenticationModel() as CommercialSlackAuthenticationModel,
+                        models.getSlackAuthenticationModel() as ZazpaySlackAuthenticationModel,
                     slackChannelCacheModel: models.getSlackChannelCacheModel(),
                     schedulerClient: repository.getSchedulerClient(),
                 }),

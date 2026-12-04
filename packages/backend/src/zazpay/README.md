@@ -64,8 +64,49 @@ Presta-Vale/analytics-pv (`lightdash-access-audit`). No upstream file is touched
 
 - `packages/backend/src/zazpay/pvAccessAudit/` — controller, loader service, evaluator and tests
 
+## slackWorkspaces — one Slack workspace per project
+
+Upstream allows one Slack installation per organization. The fork keeps that one as the
+**primary** workspace (zazpay's) and adds **secondary** workspaces (PrestaVale's) that serve the
+projects mapped to them. Nothing changes for an organization without secondaries.
+
+- **Storage:** primary in `slack_auth_tokens` as upstream; secondaries in `zazpay_slack_workspaces`,
+  project mapping in `zazpay_slack_workspace_projects` (one workspace per project), and the
+  channels/users seen in each secondary in `zazpay_slack_channel_teams`
+  (migration `20261204010000_zazpay_slack_workspaces.ts`, additive).
+- **Routing:** `slackTeamContext` (AsyncLocalStorage) holds the workspace the current work belongs
+  to. `ZazpaySlackClient.start` adds a Bolt middleware that sets it for every incoming event and
+  records the channels and users of secondary workspaces. `ZazpaySlackClient.getWebClient` returns
+  a `RoutingWebClient` that sends each call with the token of its channel's workspace (else the
+  context's, else the primary). `ZazpaySlackAuthenticationModel` falls back to secondaries for
+  lookups by team and returns the secondary installation for lookups by organization inside that
+  workspace's context. Organization settings (require OAuth, unfurls, AI agents) stay on the
+  primary row and apply to every workspace.
+- **Identity:** `ZazpayOpenIdIdentityModel` only matches a linked Slack identity inside the
+  workspace it was linked from (`openid_identities.team_id`).
+- **Channel picker:** the channel cache sync also lists each secondary's channels and users,
+  prefixed `[<workspace name>]`.
+- **Deliveries:** routing follows the chosen channel. `projectChannels.ts`
+  (`assertSlackChannelsInProjectWorkspace`) checks that a project's deliveries only target its own
+  workspace; call it from delivery validation.
+- **Admin API** (org admins, hidden from the spec), `/api/v1/zazpay/slack-workspaces`:
+  - `GET /` lists the primary and secondary workspaces with their projects;
+  - `GET /install` (open in the browser) starts Slack's install page; the workspace chosen there
+    is added as a secondary instead of replacing the primary;
+  - `PUT /{slackTeamId}/projects` with `{ "projectUuids": [...] }` sets the mapped projects;
+  - `DELETE /{slackTeamId}` disconnects a secondary.
+- **Known limits:** removing the primary installation (Settings → Slack → uninstall) disables
+  Slack for the secondaries too, since organization settings live on it. Images in Slack
+  deliveries to a secondary workspace are uploaded through the primary one, so Slack shows the
+  "image unavailable" notice instead (the message still arrives).
+- **Slack app:** the same app must be installable in other workspaces (Slack app settings →
+  Manage Distribution → activate public distribution; it doesn't need to be listed in the
+  Slack Marketplace).
+
 ### Upstream files touched (re-check on every sync)
 
 - `packages/common/src/index.ts` — exports the module types
 - `packages/common/src/types/api.ts` — adds the module result types to `ApiResults`
 - `packages/frontend/src/components/NavBar/MainNavBarContent.tsx` — renders `<PvAddUserButton />`
+- `packages/backend/src/ee/index.ts` — builds `ZazpaySlackAuthenticationModel`, `ZazpayOpenIdIdentityModel` and `ZazpaySlackClient` instead of the commercial Slack model, the default OpenID model and `CommercialSlackClient` (slackWorkspaces). If upstream changes those classes' method signatures, typecheck fails in `zazpay/slackWorkspaces/`; if upstream adds a new place that reads the Slack installation by organization, check it still goes through `getWebClient` or the model.
+- `packages/backend/src/database/migrations/20261204010000_zazpay_slack_workspaces.ts` — the fork's tables (slackWorkspaces)
