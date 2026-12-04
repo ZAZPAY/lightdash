@@ -209,6 +209,7 @@ import {
 } from '../../../services/UserAttributesService/UserAttributeUtils';
 import { wrapSentryTransaction } from '../../../utils';
 import { VERSION } from '../../../version';
+import { getPvMcpInstructions } from '../../../zazpay/pvGuard/pvInstructions';
 import { composerSessionScope } from '../../database/entities/composerQueryNodes';
 import { DbMcpSessionClientInfo } from '../../database/entities/mcpToolCall';
 import type { AiAgentModel } from '../../models/AiAgentModel';
@@ -893,9 +894,15 @@ export class McpService extends BaseService {
                     ],
                 },
                 {
-                    instructions: args.pinnedAgent
-                        ? `${analystPrompt}\n\n${getMcpPinnedAgentPrompt(args.pinnedAgent)}`
-                        : analystPrompt,
+                    // ZAZPAY fork: PrestaVale access rules (zazpay/pvGuard).
+                    instructions: [
+                        args.pinnedAgent
+                            ? `${analystPrompt}\n\n${getMcpPinnedAgentPrompt(args.pinnedAgent)}`
+                            : analystPrompt,
+                        getPvMcpInstructions(),
+                    ]
+                        .filter(Boolean)
+                        .join('\n\n'),
                 },
             ),
         );

@@ -37,6 +37,7 @@ import {
 import { runWithAiAgentLogContext } from '../../../../logging/aiAgentLogContext';
 import Logger from '../../../../logging/logger';
 import type { ConnectedAgentTool } from '../../../../services/AgentPermissionService/AgentPermissionService';
+import { getPvAgentInstructions } from '../../../../zazpay/pvGuard/pvInstructions';
 import {
     getAiDeepResearchCoordinatorInstructions,
     getAiDeepResearchWorkerInstructions,
@@ -2760,6 +2761,8 @@ export const getAgentMessages = (
     };
     const instructions = [
         args.agentSettings.instruction,
+        // ZAZPAY fork: PrestaVale access rules (zazpay/pvGuard).
+        getPvAgentInstructions(args.agentSettings.projectUuid),
         ...getDeepResearchInstructions(),
     ].filter((instruction): instruction is string => !!instruction);
     const systemPrompt = getSystemPromptV2({

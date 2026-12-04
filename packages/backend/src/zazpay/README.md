@@ -17,6 +17,41 @@ button shows to users who can create invite links and manage groups (the
 - `packages/backend/src/zazpay/pvProvisioning/` — controller (`/api/v1/zazpay/pv-provisioning`) and service
 - `packages/frontend/src/zazpay/pvProvisioning/` — nav button, modal and hooks
 
+## pvGuard — PrestaVale branch access enforced on every surface
+
+Turned on per deployment by `ZAZPAY_PV_GUARD_PROJECTS` (comma-separated project
+uuids; empty = every guard off and upstream behaviour unchanged). In those projects:
+
+- **Queries:** a user without `sucursal = todas` can't run anything that skips the dbt
+  `sql_filter`: raw SQL (SQL charts, SQL Runner, composer SQL nodes), merges, explores
+  not from dbt (virtual views, external and API sources), custom SQL dimensions, SQL
+  table calculations, custom metrics with hand-written SQL, external SQL. Enforced in
+  `AsyncQueryService.executePreparedAsyncQuery`, which every warehouse query passes, so
+  it holds however the content was created, moved or shared (UI, MCP, agents,
+  content as code, deliveries).
+- **Scheduled deliveries:** they run as the creator, so recipients must be platform
+  users with at least the creator's access; no Slack, webhook, Google Chat or Google
+  Sheets targets. Checked in `SchedulerModel` on create, edit and reassign (every path
+  ends there) and again before each send in `SchedulerTask` (recipients who lost access
+  are skipped).
+- **Instructions:** MCP clients get the rules in the server instructions; in-app agents
+  (web and Slack) in their special instructions; the full guide is the built-in skill
+  `prestavale-acceso`.
+
+Refusals are `ForbiddenError`s starting with "Acceso por sucursal", written so a person
+or Claude knows how to rebuild the content. Rules: analytics-pv `docs/lightdash-access.md`.
+
+- `packages/backend/src/zazpay/pvGuard/` — rules, query guard, delivery guard, instructions and tests
+- `packages/backend/src/ee/services/ai/skills/builtInSkills/prestavale-acceso/SKILL.md` — the skill (new file in an upstream folder)
+
+Upstream files this module touches (re-check on every sync):
+
+- `packages/backend/src/services/AsyncQueryService/AsyncQueryService.ts` — `assertPvQueryAllowed` at the top of `executePreparedAsyncQuery`; `assertPvExternalSqlAllowed` in `executeAsyncExternalSqlQuery`
+- `packages/backend/src/models/SchedulerModel/index.ts` — `pvDeliveryGuard` getter; checks in `createScheduler`, `updateScheduler`, `updateOwner`
+- `packages/backend/src/scheduler/SchedulerTask.ts` — target filtering in `handleScheduledDelivery`
+- `packages/backend/src/ee/services/McpService/McpService.ts` — appends `getPvMcpInstructions()` to the server instructions in `buildMcpServer`
+- `packages/backend/src/ee/services/ai/agents/agentV2.ts` — adds `getPvAgentInstructions(projectUuid)` to the agent instructions
+
 ## pvAccessAudit — who in PrestaVale can see what
 
 `GET /api/v1/zazpay/pv-access-audit/projects/{projectUuid}` (org admins only, API keys

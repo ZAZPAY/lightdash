@@ -85,6 +85,8 @@ import { ServiceAccountsTableName } from '../../ee/database/entities/serviceAcco
 import { SheetsFailureAction } from '../../scheduler/SchedulerDeliveryError';
 import { enqueueSheetsFailureNotice } from '../../scheduler/SheetsFailureNoticeQueue';
 import { validateSchedulerWebhookTargets } from '../../utils/schedulerWebhookValidation';
+import { PvDeliveryGuard } from '../../zazpay/pvGuard/PvDeliveryGuard';
+import { hasPvGuardedProjects } from '../../zazpay/pvGuard/pvGuard';
 
 type SelectScheduler = SchedulerDb & {
     created_by_name: string | null;
@@ -126,6 +128,11 @@ export class SchedulerModel {
 
     constructor(args: SchedulerModelArguments) {
         this.database = args.database;
+    }
+
+    // ZAZPAY fork: PrestaVale delivery recipients (zazpay/pvGuard).
+    get pvDeliveryGuard() {
+        return new PvDeliveryGuard(this.database);
     }
 
     static convertScheduler(scheduler: SelectScheduler): Scheduler {
@@ -1217,6 +1224,12 @@ export class SchedulerModel {
                 trx,
                 newScheduler,
             );
+            await this.pvDeliveryGuard.assertCanDeliver({
+                projectUuid,
+                creatorUuid: newScheduler.createdBy,
+                format: newScheduler.format,
+                targets: newScheduler.targets,
+            });
             const [scheduler] = await trx(SchedulerTableName)
                 .insert(
                     SchedulerModel.toSchedulerInsert(
@@ -1499,6 +1512,21 @@ export class SchedulerModel {
         schedulerUuids: string[],
         newOwnerUserUuid: string,
     ): Promise<void> {
+        await Promise.all(
+            (hasPvGuardedProjects() ? schedulerUuids : []).map(
+                async (schedulerUuid) => {
+                    const current =
+                        await this.getSchedulerAndTargets(schedulerUuid);
+                    if (!current.projectUuid) return;
+                    await this.pvDeliveryGuard.assertCanDeliver({
+                        projectUuid: current.projectUuid,
+                        creatorUuid: newOwnerUserUuid,
+                        format: current.format,
+                        targets: current.targets,
+                    });
+                },
+            ),
+        );
         await this.database.transaction(async (trx) => {
             await trx(SchedulerTableName)
                 .update({
@@ -1513,6 +1541,17 @@ export class SchedulerModel {
         scheduler: UpdateSchedulerAndTargets,
     ): Promise<SchedulerAndTargets> {
         await validateSchedulerWebhookTargets(scheduler.targets);
+        const current = hasPvGuardedProjects()
+            ? await this.getSchedulerAndTargets(scheduler.schedulerUuid)
+            : null;
+        if (current?.projectUuid) {
+            await this.pvDeliveryGuard.assertCanDeliver({
+                projectUuid: current.projectUuid,
+                creatorUuid: current.createdBy,
+                format: scheduler.format,
+                targets: scheduler.targets,
+            });
+        }
 
         await this.database.transaction(async (trx) => {
             await trx(SchedulerTableName)

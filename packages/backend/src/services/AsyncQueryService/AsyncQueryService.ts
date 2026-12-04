@@ -363,6 +363,10 @@ import { type SubtotalExportLevel } from '../../utils/subtotalExport';
 import { SubtotalsCalculator } from '../../utils/SubtotalsCalculator';
 import { copyWarehouseCredentialVersions } from '../../utils/warehouseCredentialVersion';
 import {
+    assertPvExternalSqlAllowed,
+    assertPvQueryAllowed,
+} from '../../zazpay/pvGuard/assertPvQueryAllowed';
+import {
     agentExecutionContext,
     buildQueryAgentIdentity,
     buildResultReader,
@@ -7074,6 +7078,13 @@ export class AsyncQueryService extends ProjectService {
         organizationUuid: string,
     ): Promise<ExecuteAsyncQueryReturn> {
         await this.assertOrganizationNotBlocked(args.account);
+        // ZAZPAY fork: PrestaVale branch row access (zazpay/pvGuard).
+        await assertPvQueryAllowed({
+            projectUuid: args.projectUuid,
+            queryComposer: args.queryComposer,
+            getUserAttributes: () =>
+                this.getUserAttributes({ account: args.account }),
+        });
         if (args.queryComposer.getExplore().type === ExploreType.API_SOURCE) {
             return this.executePreparedLiveQuery(
                 args,
@@ -14870,6 +14881,11 @@ export class AsyncQueryService extends ProjectService {
         if (!composeSqlFlag.enabled) {
             throw new ForbiddenError('Compose SQL queries are not enabled');
         }
+        // ZAZPAY fork: PrestaVale branch row access (zazpay/pvGuard).
+        await assertPvExternalSqlAllowed({
+            projectUuid,
+            getUserAttributes: () => this.getUserAttributes({ account }),
+        });
 
         const projectSummary = await this.projectModel.getSummary(projectUuid);
         const { organizationUuid } = projectSummary;

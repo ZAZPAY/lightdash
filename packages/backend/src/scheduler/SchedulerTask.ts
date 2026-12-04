@@ -260,6 +260,7 @@ import {
 import { EncryptionUtil } from '../utils/EncryptionUtil/EncryptionUtil';
 import { sanitizeGenericFileName } from '../utils/FileDownloadUtils/FileDownloadUtils';
 import { buildGoogleSheetsFilterSummaryRows } from '../utils/googleSheetsFilterSummary';
+import { isPvGuardedProject } from '../zazpay/pvGuard/pvGuard';
 import {
     SchedulerClient,
     type SchedulerAiSummaryDelivery,
@@ -5826,8 +5827,45 @@ export default class SchedulerTask {
             dashboardUuid,
             thresholds,
             notificationFrequency,
-            targets,
+            targets: requestedTargets,
         } = scheduler;
+
+        // ZAZPAY fork: PrestaVale delivery recipients (zazpay/pvGuard). The
+        // delivery runs as its creator, so anyone who lost access is skipped.
+        const { targets, skippedMessage: pvSkippedMessage } =
+            isPvGuardedProject(schedulerPayload.projectUuid)
+                ? await this.schedulerService.schedulerModel.pvDeliveryGuard.filterTargets(
+                      {
+                          projectUuid: schedulerPayload.projectUuid,
+                          creatorUuid: userUuid,
+                          format: scheduler.format,
+                          targets: requestedTargets,
+                      },
+                  )
+                : { targets: requestedTargets, skippedMessage: null };
+        if (pvSkippedMessage) {
+            Logger.warn(`Scheduler ${schedulerUuid}: ${pvSkippedMessage}`);
+            if (
+                scheduler.format === SchedulerFormat.GSHEETS ||
+                targets.length === 0
+            ) {
+                await this.schedulerService.logSchedulerJob({
+                    task: SCHEDULER_TASKS.HANDLE_SCHEDULED_DELIVERY,
+                    schedulerUuid,
+                    jobId,
+                    jobGroup: jobId,
+                    scheduledTime,
+                    status: SchedulerJobStatus.ERROR,
+                    details: {
+                        error: pvSkippedMessage,
+                        projectUuid: schedulerPayload.projectUuid,
+                        organizationUuid: schedulerPayload.organizationUuid,
+                        createdByUserUuid: schedulerPayload.userUuid,
+                    },
+                });
+                return;
+            }
+        }
 
         const sessionUser =
             await this.userService.getSessionByUserUuid(userUuid);
