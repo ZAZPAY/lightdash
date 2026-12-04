@@ -85,6 +85,10 @@ import { ServiceAccountsTableName } from '../../ee/database/entities/serviceAcco
 import { SheetsFailureAction } from '../../scheduler/SchedulerDeliveryError';
 import { enqueueSheetsFailureNotice } from '../../scheduler/SheetsFailureNoticeQueue';
 import { validateSchedulerWebhookTargets } from '../../utils/schedulerWebhookValidation';
+import {
+    assertZazpayDeliveryAllowed,
+    deliveryNeedsProjectCheck,
+} from '../../zazpay/deliveryRules';
 import { PvDeliveryGuard } from '../../zazpay/pvGuard/PvDeliveryGuard';
 import { hasPvGuardedProjects } from '../../zazpay/pvGuard/pvGuard';
 
@@ -1224,7 +1228,7 @@ export class SchedulerModel {
                 trx,
                 newScheduler,
             );
-            await this.pvDeliveryGuard.assertCanDeliver({
+            await assertZazpayDeliveryAllowed(this.database, {
                 projectUuid,
                 creatorUuid: newScheduler.createdBy,
                 format: newScheduler.format,
@@ -1541,11 +1545,11 @@ export class SchedulerModel {
         scheduler: UpdateSchedulerAndTargets,
     ): Promise<SchedulerAndTargets> {
         await validateSchedulerWebhookTargets(scheduler.targets);
-        const current = hasPvGuardedProjects()
+        const current = deliveryNeedsProjectCheck(scheduler.targets)
             ? await this.getSchedulerAndTargets(scheduler.schedulerUuid)
             : null;
         if (current?.projectUuid) {
-            await this.pvDeliveryGuard.assertCanDeliver({
+            await assertZazpayDeliveryAllowed(this.database, {
                 projectUuid: current.projectUuid,
                 creatorUuid: current.createdBy,
                 format: scheduler.format,

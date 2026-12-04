@@ -47,7 +47,7 @@ or Claude knows how to rebuild the content. Rules: analytics-pv `docs/lightdash-
 Upstream files this module touches (re-check on every sync):
 
 - `packages/backend/src/services/AsyncQueryService/AsyncQueryService.ts` — `assertPvQueryAllowed` at the top of `executePreparedAsyncQuery`; `assertPvExternalSqlAllowed` in `executeAsyncExternalSqlQuery`
-- `packages/backend/src/models/SchedulerModel/index.ts` — `pvDeliveryGuard` getter; checks in `createScheduler`, `updateScheduler`, `updateOwner`
+- `packages/backend/src/models/SchedulerModel/index.ts` — `pvDeliveryGuard` getter; `assertZazpayDeliveryAllowed` (`zazpay/deliveryRules.ts`: this guard plus the slackWorkspaces channel check) in `createScheduler` and `updateScheduler`; this guard in `updateOwner`
 - `packages/backend/src/scheduler/SchedulerTask.ts` — target filtering in `handleScheduledDelivery`
 - `packages/backend/src/ee/services/McpService/McpService.ts` — appends `getPvMcpInstructions()` to the server instructions in `buildMcpServer`
 - `packages/backend/src/ee/services/ai/agents/agentV2.ts` — adds `getPvAgentInstructions(projectUuid)` to the agent instructions
@@ -90,11 +90,11 @@ projects mapped to them. Nothing changes for an organization without secondaries
   (`assertSlackChannelsInProjectWorkspace`) checks that a project's deliveries only target its own
   workspace; call it from delivery validation.
 - **Admin API** (org admins, hidden from the spec), `/api/v1/zazpay/slack-workspaces`:
-  - `GET /` lists the primary and secondary workspaces with their projects;
-  - `GET /install` (open in the browser) starts Slack's install page; the workspace chosen there
-    is added as a secondary instead of replacing the primary;
-  - `PUT /{slackTeamId}/projects` with `{ "projectUuids": [...] }` sets the mapped projects;
-  - `DELETE /{slackTeamId}` disconnects a secondary.
+    - `GET /` lists the primary and secondary workspaces with their projects;
+    - `GET /install` (open in the browser) starts Slack's install page; the workspace chosen there
+      is added as a secondary instead of replacing the primary;
+    - `PUT /{slackTeamId}/projects` with `{ "projectUuids": [...] }` sets the mapped projects;
+    - `DELETE /{slackTeamId}` disconnects a secondary.
 - **Known limits:** removing the primary installation (Settings → Slack → uninstall) disables
   Slack for the secondaries too, since organization settings live on it. Images in Slack
   deliveries to a secondary workspace are uploaded through the primary one, so Slack shows the
