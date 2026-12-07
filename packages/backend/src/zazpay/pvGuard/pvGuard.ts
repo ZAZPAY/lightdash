@@ -40,6 +40,9 @@ export const PV_BRANCH_FILTERED_EXPLORES = [
     'int_spine__vales',
     'int_spine__prestamos_personales',
     'int_colocacion__creditos',
+    'int_distribuidoras__distribuidoras',
+    'int_cobranza__cuotas',
+    'int_cartera__distribuidoras',
     'int_metas__metas',
     'int_metas__avance',
 ];
