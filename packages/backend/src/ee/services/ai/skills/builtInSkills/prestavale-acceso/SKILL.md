@@ -21,13 +21,16 @@ The dbt models apply it as a row filter, so the same chart shows each viewer the
 
 ## Explores to build on
 
-| Explore                           | Rows                                                             |
-| --------------------------------- | ---------------------------------------------------------------- |
-| `int_spine__vales`                | one per vale, with its distributor's branch and coordinator      |
-| `int_spine__prestamos_personales` | one per personal loan                                            |
-| `int_colocacion__creditos`        | one per placed loan (colocación)                                 |
-| `int_metas__metas`                | corporate's goals per quincena (who, indicator, levels, bonuses) |
-| `int_metas__avance`               | the goals with the actual result, level reached and bonus        |
+| Explore                              | Rows                                                                               |
+| ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `int_spine__vales`                   | one per vale, with its distributor's branch and coordinator                        |
+| `int_spine__prestamos_personales`    | one per personal loan                                                              |
+| `int_colocacion__creditos`           | one per placed loan (colocación); metrics for today, month to date and comparisons |
+| `int_distribuidoras__distribuidoras` | one per distributor: prospects, stage, altas (ingreso de cuentas), conversion      |
+| `int_cobranza__cuotas`               | one per installment: preventiva, cierre and mora 1 by `corte` (ACTUAL / ANTERIOR)  |
+| `int_cartera__distribuidoras`        | one per distributor with a balance: arrears state, capital, portfolio quality      |
+| `int_metas__metas`                   | corporate's goals per quincena (who, indicator, levels, bonuses)                   |
+| `int_metas__avance`                  | the goals with the actual result, level reached and bonus                          |
 
 Goals rows cover several branches: a viewer sees a goal when all its branches are theirs (a plaza its plaza and its asesores, a region also its zone, `todas` everything; an asesor their own goals).
 
