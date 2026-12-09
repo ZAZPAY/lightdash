@@ -1,7 +1,7 @@
 // ZAZPAY fork module: refuses, at execution time, any query that would skip the
-// dbt `sucursal` sql_filter for a user without access to every branch. Every
-// warehouse query runs through AsyncQueryService.executePreparedAsyncQuery, so
-// this holds however the content was created, moved or shared.
+// dbt sql_filter for a user without `corporativo`. Every warehouse query runs
+// through AsyncQueryService.executePreparedAsyncQuery, so this holds however
+// the content was created, moved or shared.
 import {
     ForbiddenError,
     getNewHandWrittenAdditionalMetrics,
@@ -10,9 +10,9 @@ import {
 import { MergeQueryComposer } from '../../utils/QueryBuilder/MergeQueryComposer';
 import type { QueryComposer } from '../../utils/QueryBuilder/QueryComposer';
 import { SqlQueryComposer } from '../../utils/QueryBuilder/SqlQueryComposer';
+import { isPvCorporativo } from '../pvAccess';
 import {
     findPvBypassReasons,
-    hasPvAllScope,
     isPvGuardedProject,
     PvBypassReason,
     pvQueryBlockedMessage,
@@ -33,7 +33,7 @@ export const assertPvQueryAllowed = async ({
 }): Promise<void> => {
     if (!isPvGuardedProject(projectUuid)) return;
     const { userAttributes } = await getUserAttributes();
-    if (hasPvAllScope(userAttributes)) return;
+    if (isPvCorporativo(userAttributes)) return;
 
     const isRawSql = queryComposer instanceof SqlQueryComposer;
     const isMerge = queryComposer instanceof MergeQueryComposer;
@@ -70,7 +70,7 @@ export const assertPvExternalSqlAllowed = async ({
 }): Promise<void> => {
     if (!isPvGuardedProject(projectUuid)) return;
     const { userAttributes } = await getUserAttributes();
-    if (!hasPvAllScope(userAttributes)) {
+    if (!isPvCorporativo(userAttributes)) {
         throw new ForbiddenError(
             pvQueryBlockedMessage([PvBypassReason.EXTERNAL_SQL]),
         );

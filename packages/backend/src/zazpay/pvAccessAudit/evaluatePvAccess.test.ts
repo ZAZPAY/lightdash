@@ -37,6 +37,22 @@ const baseInput = (): PvAuditInput => ({
             groups: [{ uuid: 'g-asesores', name: 'PV Asesores' }],
         },
         {
+            userUuid: 'nacional',
+            email: 'nacional@prestavale.mx',
+            name: 'Nacional',
+            organizationRole: 'member',
+            isPending: false,
+            groups: [{ uuid: 'g-nacional', name: 'PV Nacional' }],
+        },
+        {
+            userUuid: 'promotoria',
+            email: 'promotoria@prestavale.mx',
+            name: 'Promotoria',
+            organizationRole: 'member',
+            isPending: false,
+            groups: [{ uuid: 'g-promotoria', name: 'PV Promotoría' }],
+        },
+        {
             userUuid: 'nobody',
             email: 'none@prestavale.mx',
             name: 'None',
@@ -45,21 +61,46 @@ const baseInput = (): PvAuditInput => ({
             groups: [],
         },
     ],
-    attribute: {
-        userValues: {},
-        groupValues: {
-            'g-corp': ['todas'],
-            'g-cln': ['b-cln'],
-            'g-asesores': ['asesor'],
+    attributes: {
+        corporativo: {
+            userValues: {},
+            groupValues: { 'g-corp': ['si'] },
+            defaults: null,
         },
-        defaults: null,
+        sucursal: {
+            userValues: {},
+            groupValues: {
+                'g-corp': ['todas'],
+                'g-cln': ['b-cln'],
+                'g-asesores': ['asesor'],
+                'g-nacional': ['todas'],
+            },
+            defaults: null,
+        },
+        promotoria: {
+            userValues: {},
+            groupValues: {
+                'g-corp': ['todas'],
+                'g-cln': ['b-cln'],
+                'g-nacional': ['todas'],
+                'g-promotoria': ['todas'],
+            },
+            defaults: null,
+        },
     },
     branchLabels: { 'b-cln': 'Culiacan' },
     spaces: [
         {
             uuid: 'shared',
             name: 'Compartido',
-            viewerUserUuids: ['corp', 'culiacan', 'asesor', 'nobody'],
+            viewerUserUuids: [
+                'corp',
+                'culiacan',
+                'asesor',
+                'nacional',
+                'promotoria',
+                'nobody',
+            ],
             chartUuids: [],
         },
         {
@@ -74,7 +115,13 @@ const baseInput = (): PvAuditInput => ({
             uuid: 'd1',
             name: 'Operación',
             spaceUuid: 'shared',
-            chartUuids: ['c-filtered', 'c-staging', 'sql-open', 'sql-ok'],
+            chartUuids: [
+                'c-filtered',
+                'c-promotoria',
+                'c-staging',
+                'sql-open',
+                'sql-ok',
+            ],
         },
     ],
     charts: [
@@ -83,6 +130,13 @@ const baseInput = (): PvAuditInput => ({
             uuid: 'c-filtered',
             name: 'Colocación por plaza',
             exploreName: 'int_colocacion__creditos',
+            customSql: [],
+        },
+        {
+            kind: 'semantic',
+            uuid: 'c-promotoria',
+            name: 'Metas de promotoría',
+            exploreName: 'int_metas__metas_promotoria',
             customSql: [],
         },
         {
@@ -119,10 +173,15 @@ const baseInput = (): PvAuditInput => ({
         },
     ],
     explores: {
-        int_colocacion__creditos: { branchFiltered: true, allOnly: false },
+        int_colocacion__creditos: {
+            filterAttributes: ['sucursal'],
+        },
+        int_metas__metas_promotoria: {
+            filterAttributes: ['promotoria'],
+        },
         stg_gateway_public__distributor: {
-            branchFiltered: false,
-            allOnly: true,
+            filterAttributes: [],
+            requiredAttributes: { corporativo: ['si'] },
         },
     },
     schedulers: [
@@ -153,21 +212,36 @@ const kinds = (input: PvAuditInput) =>
     );
 
 describe('evaluatePvAccess', () => {
-    it('classifies users by their effective sucursal values', () => {
+    it('classifies users by their effective values in each area', () => {
         const report = evaluatePvAccess(baseInput());
         const byEmail = Object.fromEntries(
             report.users.map((u) => [u.email, u]),
         );
-        expect(byEmail['corp@prestavale.mx'].scope).toBe(PvUserScope.ALL);
-        expect(byEmail['cln@prestavale.mx']).toMatchObject({
+        expect(byEmail['corp@prestavale.mx'].corporativo).toBe(true);
+        expect(byEmail['nacional@prestavale.mx']).toMatchObject({
+            corporativo: false,
+            areas: {
+                sucursal: { scope: PvUserScope.ALL },
+                promotoria: { scope: PvUserScope.ALL },
+                rrhh: { scope: PvUserScope.NONE },
+            },
+        });
+        expect(byEmail['cln@prestavale.mx'].areas.sucursal).toEqual({
             scope: PvUserScope.BRANCHES,
             branches: ['Culiacan'],
         });
-        expect(byEmail['asesor@prestavale.mx']).toMatchObject({
+        expect(byEmail['asesor@prestavale.mx'].areas.sucursal).toEqual({
             scope: PvUserScope.ASESOR,
             branches: [],
         });
-        expect(byEmail['none@prestavale.mx'].scope).toBe(PvUserScope.NONE);
+        expect(byEmail['none@prestavale.mx'].areas.sucursal.scope).toBe(
+            PvUserScope.NONE,
+        );
+        expect(report.summary).toMatchObject({
+            users: 6,
+            corporativoUsers: 1,
+            usersWithoutScope: 1,
+        });
     });
 
     it('flags only content a branch-scoped user can open', () => {
@@ -183,15 +257,40 @@ describe('evaluatePvAccess', () => {
             `${PvFindingKind.UNFILTERED_SQL_CHART}:sql-ok`,
         );
         expect(found.some((f) => f.endsWith(':sql-private'))).toBe(false);
-        expect(found.some((f) => f.endsWith(':c-filtered'))).toBe(false);
+        expect(found).not.toContain(
+            `${PvFindingKind.UNPROTECTED_EXPLORE}:c-filtered`,
+        );
+    });
+
+    it('does not treat todas in every area as corporativo', () => {
+        const sqlOpen = evaluatePvAccess(baseInput()).findings.find(
+            (f) => f.kind === PvFindingKind.UNFILTERED_SQL_CHART,
+        );
+        expect(sqlOpen?.affectedEmails).toContain('nacional@prestavale.mx');
+        expect(sqlOpen?.affectedEmails).not.toContain('corp@prestavale.mx');
+    });
+
+    it('flags viewers without a value in the attribute an explore needs', () => {
+        const findings = evaluatePvAccess(baseInput()).findings.filter(
+            (f) => f.kind === PvFindingKind.CHART_FORBIDDEN_FOR_VIEWERS,
+        );
+        const byChart = Object.fromEntries(
+            findings.map((f) => [f.resourceUuid, f.affectedEmails]),
+        );
+        expect(byChart['c-filtered']).toEqual([
+            'none@prestavale.mx',
+            'promotoria@prestavale.mx',
+        ]);
+        expect(byChart['c-promotoria']).toEqual([
+            'asesor@prestavale.mx',
+            'none@prestavale.mx',
+        ]);
+        expect(byChart['c-staging']).toContain('nacional@prestavale.mx');
     });
 
     it('flags an explore without any rule as critical', () => {
         const input = baseInput();
-        input.explores.int_colocacion__creditos = {
-            branchFiltered: false,
-            allOnly: false,
-        };
+        input.explores.int_colocacion__creditos = { filterAttributes: [] };
         const finding = evaluatePvAccess(input).findings.find(
             (f) => f.resourceUuid === 'c-filtered',
         );
@@ -201,7 +300,9 @@ describe('evaluatePvAccess', () => {
             affectedEmails: [
                 'asesor@prestavale.mx',
                 'cln@prestavale.mx',
+                'nacional@prestavale.mx',
                 'none@prestavale.mx',
+                'promotoria@prestavale.mx',
             ],
         });
     });
@@ -218,7 +319,62 @@ describe('evaluatePvAccess', () => {
         });
     });
 
-    it('flags users with access but no sucursal value', () => {
+    it('flags viewers with corporativo but no value in the filtered area', () => {
+        const input = baseInput();
+        input.attributes.sucursal.groupValues['g-corp'] = [];
+        const finding = evaluatePvAccess(input).findings.find(
+            (f) =>
+                f.kind === PvFindingKind.CHART_FORBIDDEN_FOR_VIEWERS &&
+                f.resourceUuid === 'c-filtered',
+        );
+        expect(finding?.affectedEmails).toContain('corp@prestavale.mx');
+    });
+
+    it('warns that a filtered SQL chart errors for users without corporativo', () => {
+        expect(kinds(baseInput())).toContain(
+            `${PvFindingKind.CHART_FORBIDDEN_FOR_VIEWERS}:sql-ok`,
+        );
+    });
+
+    it('applies any_attributes as Lightdash does', () => {
+        const input = baseInput();
+        input.explores.int_colocacion__creditos = {
+            filterAttributes: [],
+            anyAttributes: { corporativo: 'si', promotoria: 'todas' },
+        };
+        const findings = evaluatePvAccess(input).findings.filter(
+            (f) => f.resourceUuid === 'c-filtered',
+        );
+        expect(findings.map((f) => f.kind)).toEqual([
+            PvFindingKind.CHART_FORBIDDEN_FOR_VIEWERS,
+        ]);
+        expect(findings[0].affectedEmails).not.toContain(
+            'promotoria@prestavale.mx',
+        );
+    });
+
+    it('flags deliveries to a recipient missing one of the creator areas', () => {
+        const input = baseInput();
+        input.schedulers = [
+            {
+                uuid: 's3',
+                name: 'Nacional',
+                enabled: true,
+                createdByUserUuid: 'nacional',
+                resourceName: 'Operación',
+                emailRecipients: ['promotoria@prestavale.mx'],
+                otherTargets: [],
+            },
+        ];
+        expect(evaluatePvAccess(input).findings).toContainEqual(
+            expect.objectContaining({
+                kind: PvFindingKind.DELIVERY_BROADER_THAN_RECIPIENTS,
+                affectedEmails: ['promotoria@prestavale.mx'],
+            }),
+        );
+    });
+
+    it('flags users with access but no value in any area', () => {
         expect(kinds(baseInput())).toContain(
             `${PvFindingKind.USER_WITHOUT_SCOPE}:nobody`,
         );

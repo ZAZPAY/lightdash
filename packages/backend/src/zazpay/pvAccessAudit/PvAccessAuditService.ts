@@ -22,11 +22,9 @@ import type { SavedSqlService } from '../../services/SavedSqlService/SavedSqlSer
 import type { SchedulerService } from '../../services/SchedulerService/SchedulerService';
 import type { SpaceService } from '../../services/SpaceService/SpaceService';
 import type { UserAttributesService } from '../../services/UserAttributesService/UserAttributesService';
+import { findAttributeReferences, PvArea } from '../pvAccess';
 import {
     evaluatePvAccess,
-    PV_ALL_VALUE,
-    PV_ATTRIBUTE,
-    referencesPvAttribute,
     type PvAccessAuditReport,
     type PvAuditAttribute,
     type PvAuditChart,
@@ -114,18 +112,21 @@ export class PvAccessAuditService {
             account,
             RequestMethod.BACKEND,
         );
-        const sucursal = attributes.find((a) => a.name === PV_ATTRIBUTE);
-        const attribute: PvAuditAttribute | null = sucursal
-            ? {
-                  userValues: Object.fromEntries(
-                      sucursal.users.map((u) => [u.userUuid, u.values]),
-                  ),
-                  groupValues: Object.fromEntries(
-                      sucursal.groups.map((g) => [g.groupUuid, g.values]),
-                  ),
-                  defaults: sucursal.attributeDefaults,
-              }
-            : null;
+        const pvAttributes: Record<string, PvAuditAttribute> =
+            Object.fromEntries(
+                attributes.map((a) => [
+                    a.name,
+                    {
+                        userValues: Object.fromEntries(
+                            a.users.map((u) => [u.userUuid, u.values]),
+                        ),
+                        groupValues: Object.fromEntries(
+                            a.groups.map((g) => [g.groupUuid, g.values]),
+                        ),
+                        defaults: a.attributeDefaults,
+                    },
+                ]),
+            );
 
         const { data: groups } =
             await this.deps.organizationService.listGroupsInOrganization(
@@ -136,7 +137,8 @@ export class PvAccessAuditService {
         const branchLabels: Record<string, string> = {};
         (groups as Group[]).forEach((group) => {
             const parsed = parsePvAccessGroupName(group.name);
-            const values = attribute?.groupValues[group.uuid] ?? [];
+            const values =
+                pvAttributes[PvArea.SUCURSAL]?.groupValues[group.uuid] ?? [];
             if (parsed?.type === PvAccessType.SUCURSAL && values.length === 1) {
                 branchLabels[values[0]] = parsed.label;
             }
@@ -318,17 +320,12 @@ export class PvAccessAuditService {
                 );
                 const table = explore?.tables[explore.baseTable];
                 if (!table) return;
-                const required = table.requiredAttributes?.[PV_ATTRIBUTE];
-                const requiredValues = Array.isArray(required)
-                    ? required
-                    : [required];
                 explores[name] = {
-                    branchFiltered: referencesPvAttribute(
+                    filterAttributes: findAttributeReferences(
                         table.uncompiledSqlWhere ?? table.sqlWhere,
                     ),
-                    allOnly:
-                        requiredValues.length === 1 &&
-                        requiredValues[0] === PV_ALL_VALUE,
+                    requiredAttributes: table.requiredAttributes,
+                    anyAttributes: table.anyAttributes,
                 };
             }),
         );
@@ -350,7 +347,7 @@ export class PvAccessAuditService {
         const report = evaluatePvAccess({
             projectUuid,
             users,
-            attribute,
+            attributes: pvAttributes,
             branchLabels,
             spaces,
             dashboards,

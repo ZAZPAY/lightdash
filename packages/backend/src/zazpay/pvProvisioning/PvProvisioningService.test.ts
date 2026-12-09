@@ -17,6 +17,7 @@ const groups = [
     { uuid: 'g-durango', name: 'PV Sucursal - Durango' },
     { uuid: 'g-norte', name: 'PV Región - Norte' },
     { uuid: 'g-asesores', name: 'PV Asesores' },
+    { uuid: 'g-promotoria', name: 'PV Promotoría' },
     { uuid: 'g-corp', name: 'PV Corporativo' },
     { uuid: 'g-zazpay', name: 'ZAZPAY Data' },
 ];
@@ -63,20 +64,35 @@ const setup = ({
 describe('PvProvisioningService', () => {
     it('lists only PrestaVale access groups, sorted by label', async () => {
         const { service } = setup();
-        const options = await service.getOptions(makeUser(true));
-        expect(options.sucursales.map((o) => o.label)).toEqual([
-            'Culiacan',
-            'Durango',
-        ]);
-        expect(options.regiones).toEqual([
+        const { accessOptions } = await service.getOptions(makeUser(true));
+        expect(accessOptions).toEqual([
+            {
+                groupUuid: 'g-asesores',
+                type: PvAccessType.ASESOR,
+                label: 'Asesor',
+            },
+            {
+                groupUuid: 'g-corp',
+                type: PvAccessType.CORPORATIVO,
+                label: 'Corporativo',
+            },
+            {
+                groupUuid: 'g-culiacan',
+                type: PvAccessType.SUCURSAL,
+                label: 'Culiacan',
+            },
+            {
+                groupUuid: 'g-durango',
+                type: PvAccessType.SUCURSAL,
+                label: 'Durango',
+            },
             { groupUuid: 'g-norte', type: PvAccessType.REGION, label: 'Norte' },
+            {
+                groupUuid: 'g-promotoria',
+                type: PvAccessType.PROMOTORIA,
+                label: 'Promotoría',
+            },
         ]);
-        expect(options.asesores).toEqual({
-            groupUuid: 'g-asesores',
-            type: PvAccessType.ASESOR,
-            label: 'Asesor',
-        });
-        expect(options.corporativo?.groupUuid).toBe('g-corp');
     });
 
     it('refuses users who cannot invite and manage groups', async () => {

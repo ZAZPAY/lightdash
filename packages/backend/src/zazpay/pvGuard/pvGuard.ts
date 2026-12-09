@@ -1,4 +1,4 @@
-// ZAZPAY fork module: enforces PrestaVale's branch row access everywhere data
+// ZAZPAY fork module: enforces PrestaVale's row access by area everywhere data
 // leaves the server. Pure rules and messages; the services in this folder call
 // them. Rules and the explores to use: analytics-pv docs/lightdash-access.md.
 import {
@@ -6,11 +6,10 @@ import {
     isCustomSqlDimension,
     isSqlTableCalculation,
     type MetricQuery,
-    type UserAttributeValueMap,
 } from '@lightdash/common';
-import { PV_ALL_VALUE, PV_ATTRIBUTE } from '../pvAccessAudit/evaluatePvAccess';
+import { PV_FILTERED_EXPLORES, PvArea } from '../pvAccess';
 
-// Projects whose content must respect the `sucursal` row access. Set per
+// Projects whose content must respect PrestaVale's row access. Set per
 // deployment (k8-manifests); empty turns every guard off.
 export const getPvGuardedProjectUuids = (
     env: NodeJS.ProcessEnv = process.env,
@@ -29,23 +28,6 @@ export const isPvGuardedProject = (
     projectUuid: string,
     env: NodeJS.ProcessEnv = process.env,
 ) => getPvGuardedProjectUuids(env).has(projectUuid);
-
-export const hasPvAllScope = (
-    userAttributes: UserAttributeValueMap | undefined,
-) => (userAttributes?.[PV_ATTRIBUTE] ?? []).includes(PV_ALL_VALUE);
-
-// Explores whose rows carry the branch filter. Kept in sync with the dbt models
-// that have a `sucursal` sql_filter (analytics-pv docs/lightdash-access.md).
-export const PV_BRANCH_FILTERED_EXPLORES = [
-    'int_spine__vales',
-    'int_spine__prestamos_personales',
-    'int_colocacion__creditos',
-    'int_distribuidoras__distribuidoras',
-    'int_cobranza__cuotas',
-    'int_cartera__distribuidoras',
-    'int_metas__metas',
-    'int_metas__avance',
-];
 
 export enum PvBypassReason {
     RAW_SQL = 'raw_sql',
@@ -74,9 +56,11 @@ const REASON_TEXT: Record<PvBypassReason, string> = {
 export const describePvBypass = (reasons: PvBypassReason[]) =>
     [...new Set(reasons)].map((reason) => REASON_TEXT[reason]).join('; ');
 
-export const PV_HOW_TO_BUILD = `Para sucursales, regiones o asesores construye el contenido sobre un explore con filtro por sucursal (${PV_BRANCH_FILTERED_EXPLORES.join(
+export const PV_HOW_TO_BUILD = `Construye el contenido sobre los explores con filtro del área de quien lo verá (plazas: ${PV_FILTERED_EXPLORES[
+    PvArea.SUCURSAL
+].join(', ')}; promotoría: ${PV_FILTERED_EXPLORES[PvArea.PROMOTORIA].join(
     ', ',
-)}), con dimensiones, métricas y fórmulas normales: sin SQL, sin merges y sin dimensiones o métricas con SQL personalizado. Lo que necesite SQL guárdalo en un espacio solo para PV Corporativo.`;
+)}), con dimensiones, métricas y fórmulas normales: sin SQL, sin merges y sin dimensiones o métricas con SQL personalizado. Lo que necesite SQL guárdalo en un espacio solo para corporativo.`;
 
 export type PvQueryShape = {
     isRawSql: boolean;
@@ -124,9 +108,9 @@ export const findPvBypassReasons = (query: PvQueryShape): PvBypassReason[] => {
     return reasons;
 };
 
-// Shown to a user without access to every branch when a query would skip the
-// branch filter: on a dashboard, in the UI, in an agent or through MCP.
+// Shown to a user without `corporativo` when a query would skip the row
+// filter: on a dashboard, in the UI, in an agent or through MCP.
 export const pvQueryBlockedMessage = (reasons: PvBypassReason[]) =>
-    `Acceso por sucursal: esta consulta ${describePvBypass(
+    `Acceso por área: esta consulta ${describePvBypass(
         reasons,
-    )}, lo que no aplica el filtro por sucursal, y solo la pueden ver usuarios con acceso a todas las sucursales. Pide a corporativo que la reconstruya. ${PV_HOW_TO_BUILD}`;
+    )}, lo que no aplica el filtro de filas, y solo la puede ver corporativo. Pide a corporativo que la reconstruya. ${PV_HOW_TO_BUILD}`;

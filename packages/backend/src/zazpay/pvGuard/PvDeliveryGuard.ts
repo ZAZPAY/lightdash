@@ -16,14 +16,12 @@ import { OrganizationTableName } from '../../database/entities/organizations';
 import { ProjectTableName } from '../../database/entities/projects';
 import { UserTableName } from '../../database/entities/users';
 import { UserAttributesModel } from '../../models/UserAttributesModel';
-import { PV_ATTRIBUTE } from '../pvAccessAudit/evaluatePvAccess';
+import { toPvScope, type PvScope } from '../pvAccess';
 import {
     pvDeliveryBlockedMessage,
     pvRecipientProblem,
-    toPvScope,
     type PvRecipient,
     type PvRecipientProblem,
-    type PvScope,
 } from './pvDeliveryRules';
 import { isPvGuardedProject } from './pvGuard';
 
@@ -72,12 +70,12 @@ export class PvDeliveryGuard {
     }
 
     private async getScope(organizationUuid: string, userUuid: string) {
-        const values =
+        return toPvScope(
             await this.userAttributesModel.getAttributeValuesForOrgMember({
                 organizationUuid,
                 userUuid,
-            });
-        return toPvScope(values[PV_ATTRIBUTE]);
+            }),
+        );
     }
 
     private async findOrgUserUuid(organizationUuid: string, address: string) {
@@ -139,7 +137,7 @@ export class PvDeliveryGuard {
                         kind: 'email',
                         address: target.recipient,
                         userUuid,
-                        scope: scope ?? toPvScope([]),
+                        scope: scope ?? toPvScope({}),
                     };
                 } else {
                     recipient = { kind: 'channel', label: targetLabel(target) };

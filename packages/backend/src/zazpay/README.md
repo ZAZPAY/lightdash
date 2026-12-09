@@ -6,8 +6,9 @@ Code that exists only in the ZAZPAY fork. Each module lives in its own
 ## pvProvisioning — "Añadir usuario" for PrestaVale
 
 Provisioners invite a PrestaVale user and add them to one access group
-(`PV Sucursal - <plaza>`, `PV Región - <región>`, `PV Asesores` or `PV Corporativo`). Each
-group carries the PrestaVale project role and the `sucursal` user attribute.
+(`PV Sucursal - <plaza>`, `PV Región - <región>`, `PV Asesores`, `PV Nacional`,
+`PV Promotoría`, `PV Dirección de operaciones`, `PV RRHH` or `PV Corporativo`). Each
+group carries the PrestaVale project role and the user attribute values of its areas.
 The module calls the existing invite and group services with the caller's own
 account, so Lightdash's permission checks and audit log apply unchanged. The
 button shows to users who can create invite links and manage groups (the
@@ -17,12 +18,28 @@ button shows to users who can create invite links and manage groups (the
 - `packages/backend/src/zazpay/pvProvisioning/` — controller (`/api/v1/zazpay/pv-provisioning`) and service
 - `packages/frontend/src/zazpay/pvProvisioning/` — nav button, modal and hooks
 
-## pvGuard — PrestaVale branch access enforced on every surface
+## pvAccess — PrestaVale's access model
+
+`packages/backend/src/zazpay/pvAccess.ts` holds what the guard and the audit share. Each
+area has its own user attribute, so an explore filtered or required on one area never
+shows its rows to another area's people:
+
+| Attribute     | Values                          | Data                                                          |
+| ------------- | ------------------------------- | ------------------------------------------------------------- |
+| `sucursal`    | branch ids, `asesor` or `todas` | plazas: vales, colocación, cobranza, cartera, distributors    |
+| `promotoria`  | branch ids or `todas`           | prospection and altas until the distributor is activated      |
+| `rrhh`        | `todas`                         | recursos humanos                                              |
+| `corporativo` | `si`                            | everything: staging, committee data and content that uses SQL |
+
+`PV_FILTERED_EXPLORES` lists the explores whose dbt `sql_filter` scopes rows by area;
+keep it in sync with the analytics-pv models.
+
+## pvGuard — PrestaVale row access enforced on every surface
 
 Turned on per deployment by `ZAZPAY_PV_GUARD_PROJECTS` (comma-separated project
 uuids; empty = every guard off and upstream behaviour unchanged). In those projects:
 
-- **Queries:** a user without `sucursal = todas` can't run anything that skips the dbt
+- **Queries:** a user without `corporativo = si` can't run anything that skips the dbt
   `sql_filter`: raw SQL (SQL charts, SQL Runner, composer SQL nodes), merges, explores
   not from dbt (virtual views, external and API sources), custom SQL dimensions, SQL
   table calculations, custom metrics with hand-written SQL, external SQL. Enforced in
@@ -31,14 +48,15 @@ uuids; empty = every guard off and upstream behaviour unchanged). In those proje
   content as code, deliveries).
 - **Scheduled deliveries:** they run as the creator, so recipients must be platform
   users with at least the creator's access; no Slack, webhook, Google Chat or Google
-  Sheets targets. Checked in `SchedulerModel` on create, edit and reassign (every path
+  Sheets targets. A recipient must cover the creator in every area (`pvScopeCovers`).
+  Checked in `SchedulerModel` on create, edit and reassign (every path
   ends there) and again before each send in `SchedulerTask` (recipients who lost access
   are skipped).
 - **Instructions:** MCP clients get the rules in the server instructions; in-app agents
   (web and Slack) in their special instructions; the full guide is the built-in skill
   `prestavale-acceso`.
 
-Refusals are `ForbiddenError`s starting with "Acceso por sucursal", written so a person
+Refusals are `ForbiddenError`s starting with "Acceso por área", written so a person
 or Claude knows how to rebuild the content. Rules: analytics-pv `docs/lightdash-access.md`.
 
 - `packages/backend/src/zazpay/pvGuard/` — rules, query guard, delivery guard, instructions and tests
@@ -55,10 +73,11 @@ Upstream files this module touches (re-check on every sync):
 ## pvAccessAudit — who in PrestaVale can see what
 
 `GET /api/v1/zazpay/pv-access-audit/projects/{projectUuid}` (org admins only, API keys
-allowed) reports each user's effective `sucursal` scope and the content that can show
-someone rows outside their branches: charts on explores without a row-access rule, SQL
-charts that ignore the attribute, custom SQL, and scheduled deliveries whose creator sees
-more than their recipients. Loading goes through existing services as the caller;
+allowed) reports each user's effective scope per area and the content that can show
+someone rows outside their access: charts on explores without a row-access rule, charts
+whose viewers lack the attribute the explore needs, SQL charts that read no PrestaVale
+attribute, custom SQL, and scheduled deliveries whose creator sees more than their
+recipients in some area. Loading goes through existing services as the caller;
 `evaluatePvAccess.ts` holds the rules as a pure function. Called on a schedule by
 Presta-Vale/analytics-pv (`lightdash-access-audit`). No upstream file is touched.
 

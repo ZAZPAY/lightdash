@@ -1,19 +1,47 @@
 // ZAZPAY fork module: provisioning PrestaVale users into their access group.
 // Access is modelled as organization groups whose names follow the patterns below;
-// each group carries the project role and the `sucursal` user attribute value.
+// each group carries the project role and the user attribute values of its areas
+// (`sucursal`, `promotoria`, `rrhh`, `corporativo`).
 
 export enum PvAccessType {
     SUCURSAL = 'sucursal',
     REGION = 'region',
     ASESOR = 'asesor',
+    NACIONAL = 'nacional',
+    PROMOTORIA = 'promotoria',
+    DIRECCION_OPERACIONES = 'direccion_operaciones',
+    RRHH = 'rrhh',
     CORPORATIVO = 'corporativo',
 }
 
 export const PV_SUCURSAL_GROUP_PREFIX = 'PV Sucursal - ';
 export const PV_REGION_GROUP_PREFIXES = ['PV Región - ', 'PV Region - '];
-export const PV_ASESORES_GROUP_NAME = 'PV Asesores';
-export const PV_CORPORATIVO_GROUP_NAME = 'PV Corporativo';
 export const PV_ALLOWED_EMAIL_DOMAINS = ['prestavale.mx'];
+
+// Access types served by one group for everyone who has them.
+export const PV_SINGLE_GROUPS = {
+    [PvAccessType.ASESOR]: { name: 'PV Asesores', label: 'Asesor' },
+    [PvAccessType.NACIONAL]: { name: 'PV Nacional', label: 'Nacional' },
+    [PvAccessType.PROMOTORIA]: {
+        name: 'PV Promotoría',
+        label: 'Promotoría',
+    },
+    [PvAccessType.DIRECCION_OPERACIONES]: {
+        name: 'PV Dirección de operaciones',
+        label: 'Dirección de operaciones',
+    },
+    [PvAccessType.RRHH]: { name: 'PV RRHH', label: 'Recursos humanos' },
+    [PvAccessType.CORPORATIVO]: {
+        name: 'PV Corporativo',
+        label: 'Corporativo',
+    },
+} as const;
+
+export type PvSingleGroupAccessType = keyof typeof PV_SINGLE_GROUPS;
+
+export const isPvSingleGroupAccessType = (
+    type: PvAccessType,
+): type is PvSingleGroupAccessType => type in PV_SINGLE_GROUPS;
 
 export type PvAccessOption = {
     groupUuid: string;
@@ -22,10 +50,9 @@ export type PvAccessOption = {
 };
 
 export type PvProvisioningOptions = {
-    sucursales: PvAccessOption[];
-    regiones: PvAccessOption[];
-    asesores: PvAccessOption | null;
-    corporativo: PvAccessOption | null;
+    // Every PrestaVale access group, sorted by label: one per branch and
+    // region, and one per single-group access type that exists.
+    accessOptions: PvAccessOption[];
     allowedEmailDomains: string[];
 };
 
@@ -56,11 +83,14 @@ export type ApiPvProvisionUserResponse = {
 export const parsePvAccessGroupName = (
     name: string,
 ): { type: PvAccessType; label: string } | null => {
-    if (name === PV_ASESORES_GROUP_NAME) {
-        return { type: PvAccessType.ASESOR, label: 'Asesor' };
-    }
-    if (name === PV_CORPORATIVO_GROUP_NAME) {
-        return { type: PvAccessType.CORPORATIVO, label: 'Corporativo' };
+    const singleGroupType = Object.values(PvAccessType)
+        .filter(isPvSingleGroupAccessType)
+        .find((type) => PV_SINGLE_GROUPS[type].name === name);
+    if (singleGroupType) {
+        return {
+            type: singleGroupType,
+            label: PV_SINGLE_GROUPS[singleGroupType].label,
+        };
     }
     if (name.startsWith(PV_SUCURSAL_GROUP_PREFIX)) {
         const label = name.slice(PV_SUCURSAL_GROUP_PREFIX.length).trim();
