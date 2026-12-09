@@ -6,7 +6,6 @@ import {
     ParameterError,
     parsePvAccessGroupName,
     PV_ALLOWED_EMAIL_DOMAINS,
-    PvAccessType,
     type Group,
     type PvAccessOption,
     type PvProvisioningOptions,
@@ -79,20 +78,10 @@ export class PvProvisioningService {
     async getOptions(user: SessionUser): Promise<PvProvisioningOptions> {
         PvProvisioningService.assertCanProvision(user);
         const options = await this.listAccessOptions(user);
-        const byLabel = (a: PvAccessOption, b: PvAccessOption) =>
-            a.label.localeCompare(b.label, 'es');
         return {
-            sucursales: options
-                .filter((o) => o.type === PvAccessType.SUCURSAL)
-                .sort(byLabel),
-            regiones: options
-                .filter((o) => o.type === PvAccessType.REGION)
-                .sort(byLabel),
-            asesores:
-                options.find((o) => o.type === PvAccessType.ASESOR) ?? null,
-            corporativo:
-                options.find((o) => o.type === PvAccessType.CORPORATIVO) ??
-                null,
+            accessOptions: [...options].sort((a, b) =>
+                a.label.localeCompare(b.label, 'es'),
+            ),
             allowedEmailDomains: PV_ALLOWED_EMAIL_DOMAINS,
         };
     }

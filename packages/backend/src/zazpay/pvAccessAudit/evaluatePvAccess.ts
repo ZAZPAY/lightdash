@@ -1,18 +1,18 @@
 // ZAZPAY fork module: pure evaluation of who in PrestaVale can see what, and
-// which content can show a user rows outside their branches.
-
-export const PV_ATTRIBUTE = 'sucursal';
-export const PV_ALL_VALUE = 'todas';
-export const PV_ASESOR_VALUE = 'asesor';
-
-const ATTRIBUTE_REF = new RegExp(
-    String.raw`\$\{\s*(?:lightdash|ld)\.(?:attributes|attribute|attr)\.` +
-        PV_ATTRIBUTE +
-        String.raw`\s*\}`,
-);
-
-export const referencesPvAttribute = (sql: string | undefined | null) =>
-    !!sql && ATTRIBUTE_REF.test(sql);
+// which content can show a user rows outside their access.
+import type { UserAttributeValueMap } from '@lightdash/common';
+import { checkUserAttributesAccess } from '../../services/UserAttributesService/UserAttributeUtils';
+import {
+    findPvAttributeReferences,
+    isEmptyPvScope,
+    mapPvAreas,
+    PV_ALL_VALUE,
+    PV_ASESOR_VALUE,
+    PvArea,
+    pvScopeCovers,
+    toPvScope,
+    type PvScope,
+} from '../pvAccess';
 
 export type PvAuditUser = {
     userUuid: string;
@@ -30,8 +30,10 @@ export type PvAuditAttribute = {
 };
 
 export type PvAuditExploreRule = {
-    branchFiltered: boolean;
-    allOnly: boolean;
+    // User attributes the base table's sql_filter reads.
+    filterAttributes: string[];
+    requiredAttributes?: Record<string, string | string[]>;
+    anyAttributes?: Record<string, string | string[]>;
 };
 
 export type PvAuditSemanticChart = {
@@ -78,7 +80,8 @@ export type PvAuditScheduler = {
 export type PvAuditInput = {
     projectUuid: string;
     users: PvAuditUser[];
-    attribute: PvAuditAttribute | null;
+    // The organization's user attributes, by name.
+    attributes: Record<string, PvAuditAttribute>;
     branchLabels: Record<string, string>;
     spaces: PvAuditSpace[];
     dashboards: PvAuditDashboard[];
@@ -87,6 +90,8 @@ export type PvAuditInput = {
     schedulers: PvAuditScheduler[];
 };
 
+// A user's scope in one area. The values are read by analytics-pv's audit
+// script (scripts/ci/lightdash_access_audit.py).
 export enum PvUserScope {
     ALL = 'todas',
     BRANCHES = 'sucursales',
@@ -118,13 +123,18 @@ export type PvAuditFinding = {
     affectedEmails: string[];
 };
 
+export type PvAuditAreaReport = {
+    scope: PvUserScope;
+    branches: string[];
+};
+
 export type PvAuditUserReport = {
     email: string;
     name: string;
     isPending: boolean;
     groups: string[];
-    scope: PvUserScope;
-    branches: string[];
+    corporativo: boolean;
+    areas: Record<PvArea, PvAuditAreaReport>;
     visibleChartCount: number;
 };
 
@@ -133,9 +143,7 @@ export type PvAccessAuditReport = {
     projectUuid: string;
     summary: {
         users: number;
-        allScopeUsers: number;
-        branchScopeUsers: number;
-        asesorScopeUsers: number;
+        corporativoUsers: number;
         usersWithoutScope: number;
         criticalFindings: number;
         warningFindings: number;
@@ -146,23 +154,84 @@ export type PvAccessAuditReport = {
 
 const unique = <T>(values: T[]) => [...new Set(values)];
 
+// A user's values for each attribute: their own and their groups', else the
+// attribute's default, as Lightdash resolves them.
 export const getEffectiveValues = (
     user: PvAuditUser,
-    attribute: PvAuditAttribute | null,
-): string[] => {
-    if (!attribute) return [];
-    const values = [
-        ...(attribute.userValues[user.userUuid] ?? []),
-        ...user.groups.flatMap((g) => attribute.groupValues[g.uuid] ?? []),
-    ];
-    return unique(values.length ? values : (attribute.defaults ?? []));
-};
+    attributes: Record<string, PvAuditAttribute>,
+): UserAttributeValueMap =>
+    Object.fromEntries(
+        Object.entries(attributes).map(([name, attribute]) => {
+            const values = [
+                ...(attribute.userValues[user.userUuid] ?? []),
+                ...user.groups.flatMap(
+                    (g) => attribute.groupValues[g.uuid] ?? [],
+                ),
+            ];
+            return [
+                name,
+                unique(values.length ? values : (attribute.defaults ?? [])),
+            ];
+        }),
+    );
 
-const scopeOf = (values: string[]): PvUserScope => {
-    if (values.includes(PV_ALL_VALUE)) return PvUserScope.ALL;
-    if (values.length && values.every((v) => v === PV_ASESOR_VALUE))
-        return PvUserScope.ASESOR;
-    return values.length ? PvUserScope.BRANCHES : PvUserScope.NONE;
+const describeValues = (values: UserAttributeValueMap) =>
+    Object.entries(values)
+        .filter(([, list]) => list.length > 0)
+        .map(([name, list]) => `${name}: ${list.join(', ')}`)
+        .join('; ');
+
+const describeAttributes = (
+    attributes: Record<string, string | string[]> | undefined,
+    separator: string,
+) =>
+    Object.entries(attributes ?? {})
+        .map(([name, value]) => `${name}: ${[value].flat().join(' or ')}`)
+        .join(separator);
+
+const describeRule = (rule: PvAuditExploreRule) =>
+    [
+        ...rule.filterAttributes.map((name) => `a ${name} value`),
+        describeAttributes(rule.requiredAttributes, ' and '),
+        rule.anyAttributes &&
+            `one of ${describeAttributes(rule.anyAttributes, ', ')}`,
+    ]
+        .filter(Boolean)
+        .join(' and ');
+
+const isUnprotected = (rule: PvAuditExploreRule) =>
+    rule.filterAttributes.length === 0 &&
+    rule.requiredAttributes === undefined &&
+    rule.anyAttributes === undefined;
+
+// Lightdash refuses a query whose sql_filter reads an attribute the user has
+// no value for, and hides an explore whose attribute rules they don't meet.
+const canQuery = (values: UserAttributeValueMap, rule: PvAuditExploreRule) =>
+    rule.filterAttributes.every((name) => (values[name] ?? []).length > 0) &&
+    checkUserAttributesAccess(
+        rule.requiredAttributes,
+        rule.anyAttributes,
+        values,
+    );
+
+const areaReport = (
+    values: string[],
+    branchLabels: Record<string, string>,
+): PvAuditAreaReport => {
+    if (values.includes(PV_ALL_VALUE)) {
+        return { scope: PvUserScope.ALL, branches: [] };
+    }
+    const branches = values.filter((v) => v !== PV_ASESOR_VALUE);
+    if (branches.length) {
+        return {
+            scope: PvUserScope.BRANCHES,
+            branches: branches.map((v) => branchLabels[v] ?? v).sort(),
+        };
+    }
+    return {
+        scope: values.length ? PvUserScope.ASESOR : PvUserScope.NONE,
+        branches: [],
+    };
 };
 
 export const evaluatePvAccess = (
@@ -170,14 +239,17 @@ export const evaluatePvAccess = (
     now: Date = new Date(),
 ): PvAccessAuditReport => {
     const userByUuid = new Map(input.users.map((u) => [u.userUuid, u]));
-    const scopeByUser = new Map(
+    const accessByUser = new Map<
+        string,
+        { values: UserAttributeValueMap; scope: PvScope }
+    >(
         input.users.map((u) => {
-            const values = getEffectiveValues(u, input.attribute);
-            return [u.userUuid, { values, scope: scopeOf(values) }];
+            const values = getEffectiveValues(u, input.attributes);
+            return [u.userUuid, { values, scope: toPvScope(values) }];
         }),
     );
     const isRestricted = (userUuid: string) =>
-        scopeByUser.get(userUuid)?.scope !== PvUserScope.ALL;
+        !accessByUser.get(userUuid)?.scope.corporativo;
     const emailsOf = (uuids: Iterable<string>) =>
         unique(
             [...uuids].flatMap((uuid) => {
@@ -209,58 +281,78 @@ export const evaluatePvAccess = (
     const findings: PvAuditFinding[] = [];
 
     input.charts.forEach((chart) => {
-        const restrictedViewers = [...(chartViewers.get(chart.uuid) ?? [])]
-            .filter(isRestricted)
-            .filter((uuid) => userByUuid.has(uuid));
-        if (!restrictedViewers.length) return;
+        const viewers = [...(chartViewers.get(chart.uuid) ?? [])].filter(
+            (uuid) => userByUuid.has(uuid),
+        );
+        const restrictedViewers = viewers.filter(isRestricted);
         const affectedEmails = emailsOf(restrictedViewers);
 
         if (chart.kind === 'sql') {
-            if (!referencesPvAttribute(chart.sql)) {
-                findings.push({
-                    severity: PvFindingSeverity.CRITICAL,
-                    kind: PvFindingKind.UNFILTERED_SQL_CHART,
-                    resourceType: 'sql_chart',
-                    resourceUuid: chart.uuid,
-                    resourceName: chart.name,
-                    reason: 'SQL chart without a filter on the sucursal attribute, visible to branch-scoped users',
-                    affectedEmails,
-                });
-            }
+            if (!restrictedViewers.length) return;
+            const filtered = findPvAttributeReferences(chart.sql).length > 0;
+            findings.push(
+                filtered
+                    ? {
+                          severity: PvFindingSeverity.WARNING,
+                          kind: PvFindingKind.CHART_FORBIDDEN_FOR_VIEWERS,
+                          resourceType: 'sql_chart',
+                          resourceUuid: chart.uuid,
+                          resourceName: chart.name,
+                          reason: 'SQL chart: the guard refuses it for viewers without corporativo, so these viewers get an error',
+                          affectedEmails,
+                      }
+                    : {
+                          severity: PvFindingSeverity.CRITICAL,
+                          kind: PvFindingKind.UNFILTERED_SQL_CHART,
+                          resourceType: 'sql_chart',
+                          resourceUuid: chart.uuid,
+                          resourceName: chart.name,
+                          reason: 'SQL chart without a filter on a PrestaVale attribute, visible to users without corporativo',
+                          affectedEmails,
+                      },
+            );
             return;
         }
 
         // An explore that failed to load is reported by the loader, not here.
         const rule = input.explores[chart.exploreName];
-        if (rule && !rule.branchFiltered && !rule.allOnly) {
+        if (rule && isUnprotected(rule)) {
+            if (!restrictedViewers.length) return;
             findings.push({
                 severity: PvFindingSeverity.CRITICAL,
                 kind: PvFindingKind.UNPROTECTED_EXPLORE,
                 resourceType: 'chart',
                 resourceUuid: chart.uuid,
                 resourceName: chart.name,
-                reason: `Explore ${chart.exploreName} has no row-access rule, so every branch's rows show`,
+                reason: `Explore ${chart.exploreName} has no row-access rule, so every area's rows show`,
                 affectedEmails,
             });
-        } else if (rule && !rule.branchFiltered && rule.allOnly) {
-            findings.push({
-                severity: PvFindingSeverity.WARNING,
-                kind: PvFindingKind.CHART_FORBIDDEN_FOR_VIEWERS,
-                resourceType: 'chart',
-                resourceUuid: chart.uuid,
-                resourceName: chart.name,
-                reason: `Explore ${chart.exploreName} is restricted to "todas": branch-scoped viewers get an error`,
-                affectedEmails,
-            });
+        } else if (rule) {
+            const blockedViewers = viewers.filter(
+                (uuid) => !canQuery(accessByUser.get(uuid)!.values, rule),
+            );
+            if (blockedViewers.length) {
+                findings.push({
+                    severity: PvFindingSeverity.WARNING,
+                    kind: PvFindingKind.CHART_FORBIDDEN_FOR_VIEWERS,
+                    resourceType: 'chart',
+                    resourceUuid: chart.uuid,
+                    resourceName: chart.name,
+                    reason: `Explore ${
+                        chart.exploreName
+                    } needs ${describeRule(rule)}: these viewers get an error`,
+                    affectedEmails: emailsOf(blockedViewers),
+                });
+            }
         }
-        if (chart.customSql.length) {
+        if (chart.customSql.length && restrictedViewers.length) {
             findings.push({
                 severity: PvFindingSeverity.WARNING,
                 kind: PvFindingKind.CUSTOM_SQL,
                 resourceType: 'chart',
                 resourceUuid: chart.uuid,
                 resourceName: chart.name,
-                reason: 'Custom SQL (dimension, metric or table calculation) runs as written; check it reads only the explore',
+                reason: 'Custom SQL (dimension, metric or table calculation): the guard refuses it for viewers without corporativo, so these viewers get an error',
                 affectedEmails,
             });
         }
@@ -272,18 +364,15 @@ export const evaluatePvAccess = (
     input.schedulers
         .filter((s) => s.enabled)
         .forEach((s) => {
-            const creatorScope = scopeByUser.get(s.createdByUserUuid);
-            if (!creatorScope || creatorScope.values.length === 0) return;
-            const creatorValues = new Set(creatorScope.values);
+            const creator = accessByUser.get(s.createdByUserUuid);
+            if (!creator || isEmptyPvScope(creator.scope)) return;
             const outsiders = s.emailRecipients.filter((email) => {
                 const uuid = userByEmail.get(email.toLowerCase());
                 if (!uuid) return true;
-                const recipient = scopeByUser.get(uuid);
-                if (!recipient || recipient.scope === PvUserScope.ALL)
-                    return false;
-                if (creatorScope.scope === PvUserScope.ALL) return true;
-                return [...creatorValues].some(
-                    (v) => !recipient.values.includes(v),
+                if (uuid === s.createdByUserUuid) return false;
+                const recipient = accessByUser.get(uuid);
+                return (
+                    !recipient || !pvScopeCovers(recipient.scope, creator.scope)
                 );
             });
             const broaderTargets = s.otherTargets.length > 0;
@@ -294,7 +383,11 @@ export const evaluatePvAccess = (
                 resourceType: 'scheduler',
                 resourceUuid: s.uuid,
                 resourceName: `${s.name} (${s.resourceName})`,
-                reason: `Runs with its creator's access (${creatorScope.values.join(', ')}) and goes to recipients who may see fewer branches${broaderTargets ? `, plus ${s.otherTargets.join(', ')}` : ''}`,
+                reason: `Runs with its creator's access (${describeValues(
+                    creator.values,
+                )}) and goes to recipients with less access${
+                    broaderTargets ? `, plus ${s.otherTargets.join(', ')}` : ''
+                }`,
                 affectedEmails: unique(outsiders).sort(),
             });
         });
@@ -302,41 +395,36 @@ export const evaluatePvAccess = (
     const viewersOfAnything = new Set(
         input.spaces.flatMap((s) => s.viewerUserUuids),
     );
-    input.users
-        .filter(
-            (u) =>
-                viewersOfAnything.has(u.userUuid) &&
-                scopeByUser.get(u.userUuid)?.scope === PvUserScope.NONE,
-        )
-        .forEach((u) =>
-            findings.push({
-                severity: PvFindingSeverity.WARNING,
-                kind: PvFindingKind.USER_WITHOUT_SCOPE,
-                resourceType: 'user',
-                resourceUuid: u.userUuid,
-                resourceName: u.email,
-                reason: 'Has PrestaVale content access but no sucursal value: filtered explores return an error',
-                affectedEmails: [u.email],
-            }),
-        );
+    const usersWithoutScope = input.users.filter(
+        (u) =>
+            viewersOfAnything.has(u.userUuid) &&
+            isEmptyPvScope(accessByUser.get(u.userUuid)!.scope),
+    );
+    usersWithoutScope.forEach((u) =>
+        findings.push({
+            severity: PvFindingSeverity.WARNING,
+            kind: PvFindingKind.USER_WITHOUT_SCOPE,
+            resourceType: 'user',
+            resourceUuid: u.userUuid,
+            resourceName: u.email,
+            reason: 'Has PrestaVale content access but no value in sucursal, promotoria, rrhh or corporativo: every protected explore returns an error',
+            affectedEmails: [u.email],
+        }),
+    );
 
     const users = input.users
         .filter((u) => viewersOfAnything.has(u.userUuid))
         .map((u): PvAuditUserReport => {
-            const { values, scope } = scopeByUser.get(u.userUuid)!;
+            const { values, scope } = accessByUser.get(u.userUuid)!;
             return {
                 email: u.email,
                 name: u.name,
                 isPending: u.isPending,
                 groups: u.groups.map((g) => g.name).sort(),
-                scope,
-                branches:
-                    scope === PvUserScope.BRANCHES
-                        ? values
-                              .filter((v) => v !== PV_ASESOR_VALUE)
-                              .map((v) => input.branchLabels[v] ?? v)
-                              .sort()
-                        : [],
+                corporativo: scope.corporativo,
+                areas: mapPvAreas((area) =>
+                    areaReport(values[area] ?? [], input.branchLabels),
+                ),
                 visibleChartCount: [...chartViewers.values()].filter((set) =>
                     set.has(u.userUuid),
                 ).length,
@@ -356,16 +444,8 @@ export const evaluatePvAccess = (
         projectUuid: input.projectUuid,
         summary: {
             users: users.length,
-            allScopeUsers: users.filter((u) => u.scope === PvUserScope.ALL)
-                .length,
-            branchScopeUsers: users.filter(
-                (u) => u.scope === PvUserScope.BRANCHES,
-            ).length,
-            asesorScopeUsers: users.filter(
-                (u) => u.scope === PvUserScope.ASESOR,
-            ).length,
-            usersWithoutScope: users.filter((u) => u.scope === PvUserScope.NONE)
-                .length,
+            corporativoUsers: users.filter((u) => u.corporativo).length,
+            usersWithoutScope: usersWithoutScope.length,
             criticalFindings: findings.filter(
                 (f) => f.severity === PvFindingSeverity.CRITICAL,
             ).length,

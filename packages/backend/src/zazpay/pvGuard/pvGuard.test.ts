@@ -6,15 +6,11 @@ import {
     type MetricQuery,
 } from '@lightdash/common';
 import { describe, expect, it } from 'vitest';
-import {
-    pvRecipientProblem,
-    PvRecipientProblem,
-    toPvScope,
-} from './pvDeliveryRules';
+import { toPvScope } from '../pvAccess';
+import { pvRecipientProblem, PvRecipientProblem } from './pvDeliveryRules';
 import {
     findPvBypassReasons,
     getPvGuardedProjectUuids,
-    hasPvAllScope,
     PvBypassReason,
     pvQueryBlockedMessage,
 } from './pvGuard';
@@ -34,7 +30,7 @@ const semantic = (
     handWrittenMetricCount: 0,
 });
 
-describe('pvGuard config and scope', () => {
+describe('getPvGuardedProjectUuids', () => {
     it('reads the guarded projects from the environment', () => {
         expect([
             ...getPvGuardedProjectUuids({
@@ -42,13 +38,6 @@ describe('pvGuard config and scope', () => {
             }),
         ]).toEqual([PV, 'other']);
         expect(getPvGuardedProjectUuids({}).size).toBe(0);
-    });
-
-    it('treats only todas as access to every branch', () => {
-        expect(hasPvAllScope({ sucursal: ['todas'] })).toBe(true);
-        expect(hasPvAllScope({ sucursal: ['b1', 'b2'] })).toBe(false);
-        expect(hasPvAllScope({ sucursal: ['asesor'] })).toBe(false);
-        expect(hasPvAllScope({})).toBe(false);
     });
 });
 
@@ -116,39 +105,76 @@ describe('findPvBypassReasons', () => {
             PvBypassReason.SQL_TABLE_CALCULATION,
             PvBypassReason.CUSTOM_SQL_METRIC,
         ]);
-        expect(pvQueryBlockedMessage(reasons)).toContain('Acceso por sucursal');
+        expect(pvQueryBlockedMessage(reasons)).toContain('Acceso por área');
     });
 });
 
 describe('pvRecipientProblem', () => {
-    const corp = { userUuid: 'corp', scope: toPvScope(['todas']) };
-    const culiacan = { userUuid: 'cul', scope: toPvScope(['b1']) };
-    const email = (userUuid: string | null, values: string[]) => ({
+    const CORPORATIVO = {
+        corporativo: ['si'],
+        sucursal: ['todas'],
+        promotoria: ['todas'],
+        rrhh: ['todas'],
+    };
+    const NACIONAL = { sucursal: ['todas'], promotoria: ['todas'] };
+    const CULIACAN = { sucursal: ['b1'], promotoria: ['b1'] };
+    const corp = { userUuid: 'corp', scope: toPvScope(CORPORATIVO) };
+    const culiacan = { userUuid: 'cul', scope: toPvScope(CULIACAN) };
+    const email = (
+        userUuid: string | null,
+        values: Record<string, string[]>,
+    ) => ({
         kind: 'email' as const,
         address: 'x@example.com',
         userUuid,
         scope: toPvScope(values),
     });
 
-    it('lets corporativo send only to todas users', () => {
-        expect(pvRecipientProblem(corp, email('other', ['todas']))).toBeNull();
-        expect(pvRecipientProblem(corp, email('cul', ['b1']))).toBe(
+    it('lets corporativo send only to corporativo users', () => {
+        expect(
+            pvRecipientProblem(corp, email('other', CORPORATIVO)),
+        ).toBeNull();
+        expect(pvRecipientProblem(corp, email('nacional', NACIONAL))).toBe(
             PvRecipientProblem.LESS_ACCESS,
         );
-        expect(pvRecipientProblem(corp, email('corp', ['todas']))).toBeNull();
+        expect(pvRecipientProblem(corp, email('corp', CORPORATIVO))).toBeNull();
     });
 
-    it('lets a branch send to users who cover its branches', () => {
+    it('lets a branch send to users who cover it in every area', () => {
         expect(
-            pvRecipientProblem(culiacan, email('region', ['b1', 'b2'])),
+            pvRecipientProblem(
+                culiacan,
+                email('region', {
+                    sucursal: ['b1', 'b2'],
+                    promotoria: ['b1', 'b2'],
+                }),
+            ),
         ).toBeNull();
-        expect(pvRecipientProblem(culiacan, email('other', ['b2']))).toBe(
-            PvRecipientProblem.LESS_ACCESS,
-        );
+        expect(
+            pvRecipientProblem(culiacan, email('nacional', NACIONAL)),
+        ).toBeNull();
+        expect(
+            pvRecipientProblem(culiacan, email('other', { sucursal: ['b2'] })),
+        ).toBe(PvRecipientProblem.LESS_ACCESS);
+    });
+
+    it('refuses recipients missing one of the creator areas', () => {
+        expect(
+            pvRecipientProblem(
+                { userUuid: 'nacional', scope: toPvScope(NACIONAL) },
+                email('promotoria', { promotoria: ['todas'] }),
+            ),
+        ).toBe(PvRecipientProblem.LESS_ACCESS);
+        expect(
+            pvRecipientProblem(
+                { userUuid: 'rh', scope: toPvScope({ rrhh: ['todas'] }) },
+                email('nacional', NACIONAL),
+            ),
+        ).toBe(PvRecipientProblem.LESS_ACCESS);
     });
 
     it('refuses outside emails, channels and asesor-scoped creators', () => {
-        expect(pvRecipientProblem(corp, email(null, []))).toBe(
+        expect(pvRecipientProblem(corp, email(null, {}))).toBe(
             PvRecipientProblem.NOT_A_USER,
         );
         expect(
@@ -156,8 +182,8 @@ describe('pvRecipientProblem', () => {
         ).toBe(PvRecipientProblem.CHANNEL);
         expect(
             pvRecipientProblem(
-                { userUuid: 'a1', scope: toPvScope(['asesor']) },
-                email('a2', ['asesor']),
+                { userUuid: 'a1', scope: toPvScope({ sucursal: ['asesor'] }) },
+                email('a2', { sucursal: ['asesor'] }),
             ),
         ).toBe(PvRecipientProblem.LESS_ACCESS);
     });

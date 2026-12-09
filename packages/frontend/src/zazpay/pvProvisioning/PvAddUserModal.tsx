@@ -1,5 +1,7 @@
 import {
     getPvEmailDomainError,
+    isPvSingleGroupAccessType,
+    PV_SINGLE_GROUPS,
     PvAccessType,
     type PvProvisionUserResult,
 } from '@lightdash/common';
@@ -9,7 +11,6 @@ import {
     CopyButton,
     Group,
     Loader,
-    SegmentedControl,
     Select,
     Stack,
     Text,
@@ -29,28 +30,28 @@ type Props = {
     onClose: () => void;
 };
 
-const ACCESS_TYPE_LABELS: Record<PvAccessType, string> = {
-    [PvAccessType.SUCURSAL]: 'Sucursal',
-    [PvAccessType.REGION]: 'Región',
-    [PvAccessType.ASESOR]: 'Asesor',
-    [PvAccessType.CORPORATIVO]: 'Corporativo',
+const getAccessTypeLabel = (type: PvAccessType) => {
+    if (isPvSingleGroupAccessType(type)) return PV_SINGLE_GROUPS[type].label;
+    return type === PvAccessType.REGION ? 'Región' : 'Sucursal';
 };
 
-// Asesor and Corporativo are one group each, so they need no second dropdown.
-const SINGLE_GROUP_DESCRIPTIONS: Record<
-    PvAccessType.ASESOR | PvAccessType.CORPORATIVO,
-    string
-> = {
+const ACCESS_TYPE_DESCRIPTIONS: Record<PvAccessType, string> = {
+    [PvAccessType.SUCURSAL]:
+        'Ve las plazas y la promotoría de su sucursal, sin recursos humanos.',
+    [PvAccessType.REGION]:
+        'Ve las plazas y la promotoría de las sucursales de su región, sin recursos humanos.',
     [PvAccessType.ASESOR]:
         'Ve solo los créditos de las distribuidoras que tiene asignadas hoy. Debe entrar con el mismo correo que tiene en el sistema.',
+    [PvAccessType.NACIONAL]:
+        'Ve las plazas y la promotoría de todas las sucursales, sin recursos humanos.',
+    [PvAccessType.PROMOTORIA]:
+        'Ve solo la promotoría de todas las sucursales: prospección y altas hasta que la distribuidora se activa.',
+    [PvAccessType.DIRECCION_OPERACIONES]:
+        'Ve todas las áreas, incluido recursos humanos, sin usar SQL.',
+    [PvAccessType.RRHH]: 'Ve solo la información de recursos humanos.',
     [PvAccessType.CORPORATIVO]:
-        'Ve la información de todas las sucursales y puede crear contenido.',
+        'Ve todas las áreas y puede crear contenido, también con SQL.',
 };
-
-const isSingleGroupType = (
-    type: PvAccessType,
-): type is PvAccessType.ASESOR | PvAccessType.CORPORATIVO =>
-    type === PvAccessType.ASESOR || type === PvAccessType.CORPORATIVO;
 
 export const PvAddUserModal: FC<Props> = ({ opened, onClose }) => {
     const { health } = useApp();
@@ -59,30 +60,37 @@ export const PvAddUserModal: FC<Props> = ({ opened, onClose }) => {
     const provision = useProvisionPvUser();
 
     const [email, setEmail] = useState('');
-    const [accessType, setAccessType] = useState<PvAccessType>(
-        PvAccessType.SUCURSAL,
-    );
+    const [selectedType, setSelectedType] = useState<PvAccessType | null>(null);
     const [groupUuid, setGroupUuid] = useState<string | null>(null);
     const [result, setResult] = useState<PvProvisionUserResult | null>(null);
 
-    const choices = useMemo(() => {
-        if (!options) return [];
-        const list =
-            accessType === PvAccessType.SUCURSAL
-                ? options.sucursales
-                : options.regiones;
-        return list.map((o) => ({ value: o.groupUuid, label: o.label }));
-    }, [options, accessType]);
+    const accessOptions = useMemo(
+        () => options?.accessOptions ?? [],
+        [options],
+    );
+    const accessTypes = useMemo(
+        () =>
+            Object.values(PvAccessType).filter((type) =>
+                accessOptions.some((o) => o.type === type),
+            ),
+        [accessOptions],
+    );
+    const accessType =
+        selectedType && accessTypes.includes(selectedType)
+            ? selectedType
+            : (accessTypes[0] ?? null);
+    const choices = useMemo(
+        () =>
+            accessOptions
+                .filter((o) => o.type === accessType)
+                .map((o) => ({ value: o.groupUuid, label: o.label })),
+        [accessOptions, accessType],
+    );
 
-    const singleGroup =
-        accessType === PvAccessType.ASESOR
-            ? (options?.asesores ?? null)
-            : accessType === PvAccessType.CORPORATIVO
-              ? (options?.corporativo ?? null)
-              : null;
-    const targetGroupUuid = isSingleGroupType(accessType)
-        ? (singleGroup?.groupUuid ?? null)
-        : groupUuid;
+    const targetGroupUuid =
+        accessType && isPvSingleGroupAccessType(accessType)
+            ? (choices[0]?.value ?? null)
+            : groupUuid;
     const emailError = email.trim()
         ? getPvEmailDomainError(email.trim())
         : null;
@@ -134,8 +142,8 @@ export const PvAddUserModal: FC<Props> = ({ opened, onClose }) => {
                         <Text fz="sm">
                             <b>{result.email}</b> ya tiene acceso de{' '}
                             <b>
-                                {ACCESS_TYPE_LABELS[result.access.type]}
-                                {isSingleGroupType(result.access.type)
+                                {getAccessTypeLabel(result.access.type)}
+                                {isPvSingleGroupAccessType(result.access.type)
                                     ? ''
                                     : ` · ${result.access.label}`}
                             </b>
@@ -179,42 +187,35 @@ export const PvAddUserModal: FC<Props> = ({ opened, onClose }) => {
                         description="El nombre se toma de su cuenta de Google al entrar."
                         data-autofocus
                     />
-                    <Stack gap={4}>
-                        <Text fz="sm" fw={500}>
-                            Tipo de acceso
-                        </Text>
-                        <SegmentedControl
-                            fullWidth
+                    {accessType ? (
+                        <Select
+                            label="Tipo de acceso"
+                            description={ACCESS_TYPE_DESCRIPTIONS[accessType]}
+                            data={accessTypes.map((type) => ({
+                                value: type,
+                                label: getAccessTypeLabel(type),
+                            }))}
                             value={accessType}
                             onChange={(value) => {
-                                setAccessType(value as PvAccessType);
+                                if (!value) return;
+                                setSelectedType(value as PvAccessType);
                                 setGroupUuid(null);
                             }}
-                            data={Object.values(PvAccessType).map((type) => ({
-                                value: type,
-                                label: ACCESS_TYPE_LABELS[type],
-                            }))}
+                            allowDeselect={false}
                         />
-                    </Stack>
-                    {isSingleGroupType(accessType) ? (
-                        <Text fz="sm" c="dimmed">
-                            {singleGroup
-                                ? SINGLE_GROUP_DESCRIPTIONS[accessType]
-                                : `El grupo de ${ACCESS_TYPE_LABELS[accessType].toLowerCase()} no existe todavía.`}
-                        </Text>
                     ) : (
+                        <Text fz="sm" c="dimmed">
+                            No hay grupos de acceso de PrestaVale todavía.
+                        </Text>
+                    )}
+                    {accessType && !isPvSingleGroupAccessType(accessType) && (
                         <Select
-                            label={ACCESS_TYPE_LABELS[accessType]}
-                            placeholder={
-                                choices.length
-                                    ? 'Selecciona una opción'
-                                    : 'No hay opciones todavía'
-                            }
+                            label={getAccessTypeLabel(accessType)}
+                            placeholder="Selecciona una opción"
                             data={choices}
                             value={groupUuid}
                             onChange={setGroupUuid}
                             searchable
-                            disabled={!choices.length}
                         />
                     )}
                 </Stack>

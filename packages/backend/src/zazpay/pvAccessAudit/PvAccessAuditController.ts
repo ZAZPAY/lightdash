@@ -36,7 +36,7 @@ type ApiPvAccessAuditResponse = {
 @Hidden()
 export class PvAccessAuditController extends BaseController {
     /**
-     * Reports what each PrestaVale user can see and which content can show rows outside their branches
+     * Reports what each PrestaVale user can see and which content can show rows outside their access
      * @summary Run PV access audit
      */
     @Middlewares([allowApiKeyAuthentication, isAuthenticated])
