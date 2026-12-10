@@ -44,8 +44,10 @@ Plazas (filtered on `sucursal`):
 | `int_distribuidoras__distribuidoras`   | one per distributor: prospects, stage, altas (ingreso de cuentas), conversion                                          |
 | `int_cobranza__cuotas`                 | one per installment: preventiva, cierre and mora 1 by `corte` (ACTUAL / ANTERIOR)                                      |
 | `int_cobranza__estados_de_cuenta`      | one per distributor statement                                                                                          |
+| `int_cobranza__total_cartera`          | one per distributor statement in the portfolio: what she pays per corte, the corte's dates, payment and arrears        |
 | `int_cartera__distribuidoras`          | one per distributor with a balance: arrears state, capital, portfolio quality                                          |
 | `int_cartera__distribuidoras_quincena` | the same per quincena                                                                                                  |
+| `int_cartera__disponible`              | one per active distributor: vales de dinero credit line, what she owes, what she has left to place, blocks             |
 | `int_metas__metas`                     | goals per quincena for plazas (who, indicator, levels, bonuses)                                                        |
 | `int_metas__avance`                    | those goals with the actual result, level reached and bonus                                                            |
 | `int_metas__ritmo_colocacion`          | colocación of the quincena per branch and asesor against what the goal needs placed by now, and the day's goal for Mid |
