@@ -5,14 +5,14 @@ import {
     type LiveQuery,
 } from '../../sdk';
 import { toGithubError } from './api';
-import { compileGithubQuery } from './compile';
 import {
     GITHUB_BOOLEAN_FILTERS,
     GITHUB_DATE_FILTERS,
     GITHUB_NUMBER_FILTERS,
     GITHUB_TEXT_FILTERS,
     GITHUB_VALUE_FILTERS,
-} from './model';
+} from './catalog';
+import { compileGithubQuery } from './compile';
 import {
     GITHUB_CALLS_PER_QUERY,
     GITHUB_MAX_QUERY_ROWS,
@@ -24,14 +24,17 @@ import {
 
 export const githubQuery: LiveQuery<ApiConnectorType.GITHUB, GithubRequest> = {
     request: githubRequestSchema,
-    compile: ({ explore, metricQuery, now }) =>
+    compile: ({ explore, metricQuery, now, readsEveryRow }) =>
         compileGithubQuery({
             explore,
             metricQuery,
             today: getIsoDateInTimeZone(now, 'UTC'),
+            readsEveryRow,
         }),
     run: runGithubQuery,
     toError: (response, settings) => toGithubError(response, settings),
+    // Count alone is the search total: one call, however many rows match
+    recordCount: { column: 'total_count', reads: 'number' },
     // Search ANDs one flat list of qualifiers, one value each; counts come
     // from the search total and can't be grouped. Dates are UTC days.
     capabilities: {

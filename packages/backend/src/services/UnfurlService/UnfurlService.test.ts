@@ -6,6 +6,7 @@ import {
     DELIVERY_CAPTURE_GLOBAL,
     DownloadFileType,
     ForbiddenError,
+    getErrorMessage,
     LightdashPage,
     LightdashRequestMethodHeader,
     NotFoundError,
@@ -13,6 +14,7 @@ import {
     RequestMethod,
     SCREENSHOT_FAILED_STATUS,
     SCREENSHOT_SELECTORS,
+    ScreenshotError,
     SessionStorageKeys,
     UnexpectedServerError,
     type DeliveryCaptureManifest,
@@ -42,6 +44,7 @@ import { type UserModel } from '../../models/UserModel';
 import type { DocumentService } from '../DocumentService/DocumentService';
 import { User as SessionUserMock } from '../ShareService/ShareService.mock';
 import type { SpacePermissionService } from '../SpaceService/SpacePermissionService';
+import { HeadlessBrowserDisabledError } from './headlessBrowserPrecondition';
 import {
     expandViewportToDashboardGrid,
     MAX_PRE_READY_VIEWPORT_HEIGHT,
@@ -119,6 +122,7 @@ function createService(
             headlessBrowser: {
                 internalLightdashHost: 'http://headless-browser:8080',
                 screenshotTimeoutMs: 45_000,
+                connectHeaders: { Authorization: 'Bearer browser-token' },
                 ...(overrides.headlessBrowser ?? {}),
             },
             ...(overrides.lightdashConfig ?? {}),
@@ -173,6 +177,8 @@ describe('UnfurlService', () => {
         const pageContext = {
             addCookies: vi.fn().mockResolvedValue(undefined),
             newCDPSession: vi.fn().mockResolvedValue(cdpSession),
+            pages: vi.fn().mockReturnValue([]),
+            on: vi.fn(),
             route: vi.fn().mockResolvedValue(undefined),
             routeWebSocket: vi.fn().mockResolvedValue(undefined),
         };
@@ -251,7 +257,9 @@ describe('UnfurlService', () => {
             ],
         };
 
-        const setup = () => {
+        const setup = ({
+            connectHeaders = { Authorization: 'Bearer browser-token' },
+        }: { connectHeaders?: Record<string, string> } = {}) => {
             const page = createScreenshotMockPage();
             page.waitForSelector.mockRejectedValue(new Error('stop render'));
             const browser = {
@@ -266,6 +274,7 @@ describe('UnfurlService', () => {
                 headlessBrowser: {
                     host: 'headless-browser',
                     browserEndpoint: 'ws://headless-browser:3000',
+                    connectHeaders,
                     maxScreenshotRetries: 1,
                 },
             });
@@ -306,6 +315,48 @@ describe('UnfurlService', () => {
             expect(navigatedUrl.hash).toBe('#embed.jwt.token');
             expect(getUserCookie).not.toHaveBeenCalled();
             expect(page.pageContext.addCookies).not.toHaveBeenCalled();
+        });
+
+        it('sends the configured headers when connecting to the browser', async () => {
+            const { service } = setup();
+
+            await expect(
+                service.exportEmbedDashboardPdf(exportArgs),
+            ).rejects.toThrow();
+
+            expect(playwrightMocks.connectOverCDP).toHaveBeenCalledWith(
+                'ws://headless-browser:3000',
+                expect.objectContaining({
+                    headers: { Authorization: 'Bearer browser-token' },
+                }),
+            );
+        });
+
+        it('explains a refused browser connection without the browser address', async () => {
+            const { service } = setup();
+            playwrightMocks.connectOverCDP.mockRejectedValueOnce(
+                new Error(
+                    'browserType.connectOverCDP: WebSocket error: ws://headless-browser:3000/ 401 Unauthorized',
+                ),
+            );
+
+            const failure = await service
+                .exportEmbedDashboardPdf(exportArgs)
+                .catch((e: unknown) => e);
+
+            expect(failure).toBeInstanceOf(ScreenshotError);
+            expect(getErrorMessage(failure)).toContain(
+                'The headless browser refused the connection',
+            );
+            expect(
+                getErrorMessage(failure) + JSON.stringify(failure),
+            ).not.toContain('headless-browser:3000');
+            expect(
+                failure instanceof ScreenshotError ? failure.data : null,
+            ).toEqual({
+                lightdashPage: expect.anything(),
+                context: expect.anything(),
+            });
         });
 
         it.each(['pdf', 'image'] as const)(
@@ -399,6 +450,18 @@ describe('UnfurlService', () => {
             expect(getUserCookie).not.toHaveBeenCalled();
         });
 
+        it('refuses embed exports without a browser token, before touching the browser', async () => {
+            const { service } = setup({ connectHeaders: {} });
+
+            await expect(
+                service.exportEmbedDashboardPdf(exportArgs),
+            ).rejects.toBeInstanceOf(HeadlessBrowserDisabledError);
+            await expect(
+                service.exportEmbedDashboardImage(exportArgs),
+            ).rejects.toBeInstanceOf(HeadlessBrowserDisabledError);
+            expect(playwrightMocks.connectOverCDP).not.toHaveBeenCalled();
+        });
+
         it('returns an expiring storage URL for images, not a preview link', async () => {
             const { service } = setup();
             vi.spyOn(
@@ -436,6 +499,46 @@ describe('UnfurlService', () => {
                     projectUuid: '33333333-3333-4333-8333-333333333333',
                 }),
             ).rejects.toThrow(ForbiddenError);
+        });
+    });
+
+    describe('headless browser precondition', () => {
+        it('refuses app captures and browser sign-in without a browser token', async () => {
+            const createLoginGrant = vi.fn();
+            const service = createService({
+                headlessBrowser: {
+                    host: 'headless-browser',
+                    browserEndpoint: 'ws://headless-browser:3000',
+                    connectHeaders: {},
+                },
+            });
+            Object.assign(service, {
+                headlessBrowserLoginGrantModel: { createLoginGrant },
+            });
+
+            await expect(
+                service.captureAppDeliveryManifest({
+                    url: 'https://app.lightdash.cloud/minimal',
+                    authUserUuid: 'user-uuid',
+                }),
+            ).rejects.toBeInstanceOf(HeadlessBrowserDisabledError);
+            await expect(
+                service.unfurlAppPdf({
+                    minimalUrl: 'https://app.lightdash.cloud/minimal',
+                    appName: 'App',
+                    authUserUuid: 'user-uuid',
+                    imageId: 'image-id',
+                }),
+            ).rejects.toBeInstanceOf(HeadlessBrowserDisabledError);
+            await expect(
+                (
+                    service as unknown as {
+                        getUserCookie: (userUuid: string) => Promise<string>;
+                    }
+                ).getUserCookie('user-uuid'),
+            ).rejects.toBeInstanceOf(HeadlessBrowserDisabledError);
+            expect(createLoginGrant).not.toHaveBeenCalled();
+            expect(playwrightMocks.connectOverCDP).not.toHaveBeenCalled();
         });
     });
 
@@ -782,6 +885,8 @@ describe('UnfurlService', () => {
                 addInitScript: vi.fn().mockResolvedValue(undefined),
                 context: vi.fn().mockReturnValue({
                     addCookies: vi.fn().mockResolvedValue(undefined),
+                    pages: vi.fn().mockReturnValue([]),
+                    on: vi.fn(),
                     route: vi.fn().mockResolvedValue(undefined),
                     routeWebSocket: vi.fn().mockResolvedValue(undefined),
                 }),
@@ -1682,6 +1787,8 @@ describe('UnfurlService', () => {
             const pageContext = {
                 addCookies: vi.fn().mockResolvedValue(undefined),
                 newCDPSession: vi.fn().mockResolvedValue(cdpSession),
+                pages: vi.fn().mockReturnValue([]),
+                on: vi.fn(),
                 route: vi.fn().mockResolvedValue(undefined),
                 routeWebSocket: vi.fn().mockResolvedValue(undefined),
             };
@@ -1986,6 +2093,223 @@ describe('UnfurlService', () => {
                 allowedProtocols: ['http:', 'https:'],
             });
             expect(route.continue).toHaveBeenCalledWith();
+        });
+
+        describe('redirected browser requests', () => {
+            const createMockRequest = (urls: string[]) =>
+                urls.reduce<{
+                    url: () => string;
+                    redirectedFrom: () => unknown;
+                } | null>(
+                    (previous, url) => ({
+                        url: () => url,
+                        redirectedFrom: () => previous,
+                    }),
+                    null,
+                );
+
+            const emitRequest = async (urls: string[]) => {
+                const { service, page } = setup();
+                page.evaluate.mockResolvedValue(validManifest);
+                const warn = vi.spyOn(
+                    (service as unknown as { logger: { warn: () => void } })
+                        .logger,
+                    'warn',
+                );
+
+                await service.captureAppDeliveryManifest({
+                    url: APP_URL,
+                    authUserUuid: 'user-uuid-1',
+                });
+
+                const registration = page.pageContext.on.mock.calls.find(
+                    ([event]) => event === 'request',
+                );
+                if (!registration) {
+                    throw new Error('Expected a browser request listener');
+                }
+                registration[1](createMockRequest(urls));
+                await new Promise(process.nextTick);
+                return warn;
+            };
+
+            it('logs a redirect that lands on a non-public destination', async () => {
+                ssrfMocks.validatePublicHttpUrl.mockRejectedValueOnce(
+                    new Error('non-public destination'),
+                );
+
+                const warn = await emitRequest([
+                    'https://public.example.com/a',
+                    'https://hop.example.com/b',
+                    'http://10.0.0.1/a',
+                ]);
+
+                expect(ssrfMocks.validatePublicHttpUrl).toHaveBeenCalledWith(
+                    'http://10.0.0.1/a',
+                    { allowedProtocols: ['http:', 'https:'] },
+                );
+                expect(warn).toHaveBeenCalledWith(
+                    'Headless browser request redirected to non-public origin: http://10.0.0.1, first requested origin: https://public.example.com',
+                );
+            });
+
+            it('stays quiet for a redirect between public destinations', async () => {
+                ssrfMocks.validatePublicHttpUrl.mockResolvedValueOnce(
+                    new URL('https://cdn.example.com/image.png'),
+                );
+
+                const warn = await emitRequest([
+                    'https://public.example.com/a',
+                    'https://cdn.example.com/image.png',
+                ]);
+
+                expect(warn).not.toHaveBeenCalled();
+            });
+
+            it.each([
+                ['a request that was not redirected', ['http://10.0.0.1/a']],
+                [
+                    'a redirect issued by the instance',
+                    [
+                        'http://headless-browser:8080/api/v1/file',
+                        'http://10.0.0.1/a',
+                    ],
+                ],
+                [
+                    'a redirect back to the instance',
+                    [
+                        'https://public.example.com/a',
+                        'http://headless-browser:8080/',
+                    ],
+                ],
+            ])('does not check %s', async (_name, urls) => {
+                const warn = await emitRequest(urls);
+
+                expect(ssrfMocks.validatePublicHttpUrl).not.toHaveBeenCalled();
+                expect(warn).not.toHaveBeenCalled();
+            });
+        });
+
+        describe('websockets the route never saw', () => {
+            const emitWebSocket = async (url: string) => {
+                const { service, page } = setup();
+                page.evaluate.mockResolvedValue(validManifest);
+                const warn = vi.spyOn(
+                    (service as unknown as { logger: { warn: () => void } })
+                        .logger,
+                    'warn',
+                );
+
+                await service.captureAppDeliveryManifest({
+                    url: APP_URL,
+                    authUserUuid: 'user-uuid-1',
+                });
+
+                const registration = page.pageContext.on.mock.calls.find(
+                    ([event]) => event === 'page',
+                );
+                if (!registration) {
+                    throw new Error('Expected a browser page listener');
+                }
+                const openedPage = { on: vi.fn() };
+                registration[1](openedPage);
+                const [event, listener] = openedPage.on.mock.calls[0];
+                expect(event).toBe('websocket');
+                listener({ url: () => url });
+                await new Promise(process.nextTick);
+                return warn;
+            };
+
+            it('logs a websocket to a non-public destination', async () => {
+                ssrfMocks.validatePublicHttpUrl.mockRejectedValueOnce(
+                    new Error('non-public destination'),
+                );
+
+                const warn = await emitWebSocket('ws://127.0.0.1:3000/');
+
+                expect(ssrfMocks.validatePublicHttpUrl).toHaveBeenCalledWith(
+                    'ws://127.0.0.1:3000/',
+                    { allowedProtocols: ['ws:', 'wss:'] },
+                );
+                expect(warn).toHaveBeenCalledWith(
+                    'Headless browser websocket opened to non-public origin: ws://127.0.0.1:3000',
+                );
+            });
+
+            it('stays quiet for a websocket to a public destination', async () => {
+                ssrfMocks.validatePublicHttpUrl.mockResolvedValueOnce(
+                    new URL('wss://public.example.com/'),
+                );
+
+                const warn = await emitWebSocket('wss://public.example.com/');
+
+                expect(warn).not.toHaveBeenCalled();
+            });
+
+            it('does not check a websocket to the instance', async () => {
+                const warn = await emitWebSocket(
+                    'ws://headless-browser:8080/socket',
+                );
+
+                expect(ssrfMocks.validatePublicHttpUrl).not.toHaveBeenCalled();
+                expect(warn).not.toHaveBeenCalled();
+            });
+        });
+
+        describe('top frame navigated away from the instance', () => {
+            const emitNavigation = async (url: string) => {
+                const { service, page } = setup();
+                page.evaluate.mockResolvedValue(validManifest);
+                const warn = vi.spyOn(
+                    (service as unknown as { logger: { warn: () => void } })
+                        .logger,
+                    'warn',
+                );
+
+                await service.captureAppDeliveryManifest({
+                    url: APP_URL,
+                    authUserUuid: 'user-uuid-1',
+                });
+
+                const mainFrame = { url: () => url };
+                const openedPage = {
+                    on: vi.fn(),
+                    mainFrame: () => mainFrame,
+                };
+                page.pageContext.on.mock.calls
+                    .filter(([event]) => event === 'page')
+                    .forEach(([, register]) => register(openedPage));
+                const navigation = openedPage.on.mock.calls.find(
+                    ([event]) => event === 'framenavigated',
+                );
+                if (!navigation) {
+                    throw new Error('Expected a framenavigated listener');
+                }
+                navigation[1](mainFrame);
+                return warn;
+            };
+
+            it('logs a top-frame navigation to another origin', async () => {
+                const warn = await emitNavigation('https://evil.example.com/x');
+
+                expect(warn).toHaveBeenCalledWith(
+                    'Headless browser top frame navigated away from the instance: https://evil.example.com',
+                );
+            });
+
+            it('stays quiet for a navigation on the instance', async () => {
+                const warn = await emitNavigation(
+                    'http://headless-browser:8080/minimal/x',
+                );
+
+                expect(warn).not.toHaveBeenCalled();
+            });
+
+            it('stays quiet for a non-http navigation', async () => {
+                const warn = await emitNavigation('about:blank');
+
+                expect(warn).not.toHaveBeenCalled();
+            });
         });
 
         it('blocks websocket connections to non-public destinations', async () => {

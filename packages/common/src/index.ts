@@ -58,6 +58,7 @@ export {
     type ProjectAbilityProfile,
 } from './authorization/index';
 export * from './authorization/jwtAbility';
+export * from './authorization/embedActorAbility';
 export * from './authorization/embedPermissions';
 export * from './authorization/deployRefusal';
 export { getOrganizationMemberRolePermissions } from './authorization/organizationMemberAbility';
@@ -202,6 +203,8 @@ export * from './types/metricQuery';
 export * from './types/metricsExplorer';
 export * from './types/mobileAppLink';
 export * from './types/mobileSignIn';
+export * from './types/notificationEvents';
+export * from './types/notificationPreferences';
 export * from './types/notifications';
 export * from './types/oauth';
 export * from './types/openIdIdentity';
@@ -428,7 +431,6 @@ export * from './utils/accessors';
 export * from './utils/additionalMetrics';
 export * from './utils/api';
 export * from './utils/apiSourceQuery';
-export * from './utils/hydraLiveSource';
 export * from './utils/liveSourceIntegrations';
 export { default as assertUnreachable } from './utils/assertUnreachable';
 export * from './utils/bigNumber';
@@ -1315,6 +1317,7 @@ export const SPACE_TREE_2: TreeCreateSpace[] = [
 export * from './compiler/compileLightdashModels';
 
 export * from './lightdash/LightdashModelEditor';
+export * from './lightdash/liveSourceModels';
 export * from './lightdash/applyModelFragment';
 export * from './lightdash/diffModelDocuments';
 export * from './lightdash/convertCustomMetricToLightdash';

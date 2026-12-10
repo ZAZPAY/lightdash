@@ -8,7 +8,10 @@ import {
     type FieldId,
     type TableCalculation,
 } from './field';
-import { type LiveResultNotice } from './liveResultNotices';
+import {
+    type LiveDefaultDateRangeNotice,
+    type LiveTruncatedNotice,
+} from './liveResultNotices';
 import {
     type MergeJoinKeyPart,
     type MergeJoinType,
@@ -83,8 +86,6 @@ export enum ApiConnectorType {
     SENTRY = 'sentry',
     AIRTABLE = 'airtable',
     STATSIG = 'statsig',
-    /** A test integration the tests control; registered only when turned on. */
-    HYDRA = 'hydra',
 }
 
 /** The source name of sources built before names were stored, from their id. */
@@ -202,7 +203,7 @@ export type SqlSourceQuery = {
 };
 
 /**
- * A DuckDB compose query as a source query. References expose other queries'
+ * DuckDB SQL on the fusion query engine as a source query. References expose other queries'
  * results as named tables the SQL can select from; a referenced result's
  * column names are those of the upstream query's result (field ids for
  * semanticLayer queries, SELECT output names for sql queries).
@@ -442,7 +443,9 @@ export type SourceQueryStatus = {
     /** Result columns; null until the query is ready. */
     columns: ResultColumns | null;
     /** What a ready live source result leaves out, e.g. rows past its cap. */
-    liveResultNotices?: LiveResultNotice[];
+    liveResultNotices?: LiveTruncatedNotice[];
+    /** The dates a ready live source result read by default, when the query named none. */
+    liveDefaultDateRange?: LiveDefaultDateRangeNotice;
 };
 
 export type ApiGetSourceQueryStatusResults = {

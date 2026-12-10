@@ -975,7 +975,7 @@ describe('BigquerySqlBuilder escaping', () => {
 
     test('Should escape backslashes and quotes in bigquery', () => {
         expect(bigquerySqlBuilder.escapeString("\\') OR (1=1) --")).toBe(
-            "\\\\\\') OR (1=1) ",
+            "\\\\\\') OR (1=1) --",
         );
     });
 
@@ -983,7 +983,7 @@ describe('BigquerySqlBuilder escaping', () => {
         // Test with a typical SQL injection pattern
         const maliciousInput = "'; DROP TABLE users; --";
         const escaped = bigquerySqlBuilder.escapeString(maliciousInput);
-        expect(escaped).toBe("\\'; DROP TABLE users; ");
+        expect(escaped).toBe("\\'; DROP TABLE users; --");
 
         // Test with another common SQL injection pattern
         const anotherMaliciousInput = "' OR '1'='1";
@@ -1010,20 +1010,18 @@ describe('BigquerySqlBuilder escaping', () => {
         expect(escapedMultiple).toBe('value1#value2#value3');
     });
 
-    test('Should still remove -- and /* */ comments', () => {
-        // Test that -- comments are still removed
+    test('Should preserve comment-like text in string values', () => {
         const stringWithDashComment = 'test value -- this is a comment';
         const escapedDash = bigquerySqlBuilder.escapeString(
             stringWithDashComment,
         );
-        expect(escapedDash).toBe('test value ');
+        expect(escapedDash).toBe('test value -- this is a comment');
 
-        // Test that /* */ comments are still removed
         const stringWithBlockComment = 'test /* block comment */ value';
         const escapedBlock = bigquerySqlBuilder.escapeString(
             stringWithBlockComment,
         );
-        expect(escapedBlock).toBe('test  value');
+        expect(escapedBlock).toBe('test /* block comment */ value');
     });
 });
 
@@ -1295,6 +1293,95 @@ describe('BigqueryWarehouseClient key file credentials', () => {
                 credential_source: { file: '/var/run/token' },
             }),
         ).rejects.toThrow(BIGQUERY_UNSUPPORTED_KEYFILE_MESSAGE);
+    });
+});
+
+describe('BigqueryWarehouseClient custom API endpoint', () => {
+    const serviceAccountKey = {
+        type: 'service_account',
+        client_email: 'robot@example.iam.gserviceaccount.com',
+        private_key: 'private-key',
+    };
+    const userKey = {
+        type: 'authorized_user',
+        client_id: 'client-id',
+        client_secret: 'client-secret',
+        refresh_token: 'refresh-token',
+    };
+
+    it.each([
+        'https://bigquery.googleapis.com',
+        'bigquery.googleapis.com',
+        'https://bigquery-endpoint.p.googleapis.com/',
+        'https://bigquery.europe-west1.rep.googleapis.com',
+    ])(
+        'accepts the Google API host %s for instance credentials',
+        (accessUrl) => {
+            expect(
+                () =>
+                    new BigqueryWarehouseClient({
+                        ...credentials,
+                        authenticationType: BigqueryAuthenticationType.ADC,
+                        keyfileContents: {},
+                        accessUrl,
+                    }),
+            ).not.toThrow();
+        },
+    );
+
+    it.each([
+        'https://bigquery.example.com',
+        'http://bigquery.googleapis.com',
+        'https://googleapis.com.example.com',
+        'https://bigquery.googleapis.com@example.com',
+        'https://example.com/bigquery.googleapis.com',
+        'not a url',
+    ])('rejects %s for instance credentials', (accessUrl) => {
+        expect(
+            () =>
+                new BigqueryWarehouseClient({
+                    ...credentials,
+                    authenticationType: BigqueryAuthenticationType.ADC,
+                    keyfileContents: {},
+                    accessUrl,
+                }),
+        ).toThrow(WarehouseConnectionError);
+    });
+
+    it('rejects a non-Google host for user sign-in credentials', () => {
+        expect(
+            () =>
+                new BigqueryWarehouseClient({
+                    ...credentials,
+                    authenticationType: BigqueryAuthenticationType.SSO,
+                    keyfileContents: userKey,
+                    accessUrl: 'https://bigquery.example.com',
+                }),
+        ).toThrow(WarehouseConnectionError);
+    });
+
+    it('rejects a non-Google host for a user key file on a private key connection', () => {
+        expect(
+            () =>
+                new BigqueryWarehouseClient({
+                    ...credentials,
+                    authenticationType: BigqueryAuthenticationType.PRIVATE_KEY,
+                    keyfileContents: userKey,
+                    accessUrl: 'https://bigquery.example.com',
+                }),
+        ).toThrow(WarehouseConnectionError);
+    });
+
+    it('keeps any host for a service account key', () => {
+        const warehouse = new BigqueryWarehouseClient({
+            ...credentials,
+            authenticationType: BigqueryAuthenticationType.PRIVATE_KEY,
+            keyfileContents: serviceAccountKey,
+            accessUrl: 'https://bigquery.example.com',
+        });
+        expect(warehouse.client.apiEndpoint).toBe(
+            'https://bigquery.example.com',
+        );
     });
 });
 

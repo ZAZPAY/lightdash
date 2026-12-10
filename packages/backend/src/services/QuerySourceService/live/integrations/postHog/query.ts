@@ -6,12 +6,13 @@ import {
 import { warehouseSqlBuilderFromType } from '@lightdash/warehouses';
 import { ALL_PUSHDOWN_REFUSED, type LiveQuery } from '../../sdk';
 import { toPostHogError } from './api';
-import { compilePostHogQuery } from './compile';
 import {
     POSTHOG_DATE_FILTERS,
     POSTHOG_FILTERS_BY_TYPE,
     POSTHOG_METRIC_FILTERS,
-} from './model';
+} from './catalog';
+import { compilePostHogQuery } from './compile';
+import { HOGQL_DIALECT } from './lql';
 import {
     parsePostHogQuery,
     POSTHOG_MAX_QUERY_ROWS,
@@ -89,4 +90,15 @@ export const postHogQuery: LiveQuery<ApiConnectorType.POSTHOG, string> = {
         ],
     },
     warehouseSqlBuilder: POSTHOG_SQL_BUILDER,
+    lql: HOGQL_DIALECT,
+    // ClickHouse's: weeks start on Sunday unless a mode says otherwise, so
+    // the dialect and the SQL builder both pass Monday's
+    semantics: {
+        stringEquality: 'case_sensitive',
+        divisionByZero: 'infinity',
+        integerDivision: 'decimal',
+        countDistinct: 'exact',
+        weekStart: 'sunday',
+        nullOrder: { ascending: 'last', descending: 'last' },
+    },
 };

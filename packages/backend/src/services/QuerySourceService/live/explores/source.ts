@@ -8,9 +8,11 @@ import {
     type LiveSourceRefreshSummary,
 } from '@lightdash/common';
 import { z } from 'zod';
+import { type LiveCatalog } from '../catalog/catalog';
 import { extendLiveModel, isLiveModelName } from '../integration';
 import { getLiveIntegration, isLiveIntegrationRegistered } from '../registry';
 import { type LiveExtension, type LiveExtraFields } from '../types';
+import { withShortVendorText } from '../vendorText';
 import {
     type LiveDimensionDefinition,
     type LiveExploreDefinition,
@@ -71,7 +73,7 @@ export type LiveSourceFieldState = {
 };
 
 /** One explore of a source, named and with its fields merged, ready to curate and build. */
-export type LiveSourceModel = {
+export type LiveSourceExplore = {
     /** The model name; the explore is `<source prefix>_<name>`. */
     name: string;
     /** The model its field edits are keyed under; null for the first declared explore. */
@@ -92,6 +94,15 @@ const fieldSchema = z
         description: z.string().optional(),
         filterOperators: z.array(z.nativeEnum(FilterOperator)),
         onByDefault: z.boolean().optional(),
+    })
+    .passthrough();
+
+const columnSchema = z
+    .object({
+        key: z.string().min(1),
+        vendorKey: z.string().min(1),
+        type: z.nativeEnum(DimensionType),
+        filterOperators: z.array(z.nativeEnum(FilterOperator)),
     })
     .passthrough();
 
@@ -132,6 +143,21 @@ const extensionSchema = z.object({
         )
         .optional(),
     explores: z.array(exploreSchema).optional(),
+    catalog: z
+        .object({
+            tables: z
+                .array(
+                    z
+                        .object({
+                            name: z.string().min(1),
+                            columns: z.array(columnSchema),
+                        })
+                        .passthrough(),
+                )
+                .optional(),
+            columns: z.record(z.string(), z.array(columnSchema)).optional(),
+        })
+        .optional(),
 }) as unknown as z.ZodType<LiveExtension>;
 
 /**
@@ -140,6 +166,46 @@ const extensionSchema = z.object({
  * segment match anything.
  */
 const isPathSafe = (id: string) => !/[/{}?#\s%]/.test(id);
+
+/** What an extension gives a source, every part present. */
+type KeptLiveExtension = Required<Omit<LiveExtension, 'catalog'>> & {
+    catalog: Required<NonNullable<LiveExtension['catalog']>>;
+};
+
+/**
+ * The catalog an extension adds, for the explores kept: more columns for
+ * declared tables, without a key the table or an earlier column has, and
+ * the tables kept explores read that no declared or earlier table names.
+ */
+const keepLiveCatalogExtension = (
+    connector: ApiConnectorType,
+    catalog: LiveExtension['catalog'],
+    explores: LiveExploreDefinition[],
+): KeptLiveExtension['catalog'] => {
+    const declared = getLiveIntegration(connector).model.catalog.tables;
+    const columns = Object.fromEntries(
+        declared.flatMap((table) => {
+            const added = Object.hasOwn(catalog?.columns ?? {}, table.name)
+                ? (catalog?.columns?.[table.name] ?? [])
+                : [];
+            const keys = new Set(table.columns.map(({ key }) => key));
+            const kept = added.filter(({ key }) => {
+                const isNew = !keys.has(key);
+                keys.add(key);
+                return isNew;
+            });
+            return kept.length > 0 ? [[table.name, kept]] : [];
+        }),
+    );
+    const read = new Set(explores.flatMap(({ table }) => table ?? []));
+    const seen = new Set(declared.map(({ name }) => name));
+    const tables = (catalog?.tables ?? []).filter(({ name }) => {
+        const isKept = read.has(name) && !seen.has(name);
+        seen.add(name);
+        return isKept;
+    });
+    return { tables, columns };
+};
 
 /**
  * What an extension gives a source, and the names of the explores left out
@@ -150,11 +216,13 @@ const isPathSafe = (id: string) => !/[/{}?#\s%]/.test(id);
  * - its `apiName` can't be one path segment, so it could widen the source's
  *   access
  * - a declared explore, or an earlier one, has its name
+ *
+ * Its catalog keeps what `keepLiveCatalogExtension` says.
  */
 const keepLiveExtension = (
     connector: ApiConnectorType,
     extension: LiveExtension,
-): { extension: Required<LiveExtension>; dropped: string[] } => {
+): { extension: KeptLiveExtension; dropped: string[] } => {
     const declared = new Set(
         getLiveIntegration(connector).model.explores.map(({ name }) => name),
     );
@@ -164,8 +232,8 @@ const keepLiveExtension = (
         ),
     );
     const seen = new Set(declared);
-    return (extension.explores ?? []).reduce<{
-        extension: Required<LiveExtension>;
+    const { explores, dropped } = (extension.explores ?? []).reduce<{
+        explores: LiveExploreDefinition[];
         dropped: string[];
     }>(
         (result, explore) => {
@@ -176,17 +244,23 @@ const keepLiveExtension = (
                 !seen.has(explore.name);
             seen.add(explore.name);
             return isKept
-                ? {
-                      ...result,
-                      extension: {
-                          fields,
-                          explores: [...result.extension.explores, explore],
-                      },
-                  }
+                ? { ...result, explores: [...result.explores, explore] }
                 : { ...result, dropped: [...result.dropped, explore.name] };
         },
-        { extension: { fields, explores: [] }, dropped: [] },
+        { explores: [], dropped: [] },
     );
+    return {
+        extension: {
+            fields,
+            explores,
+            catalog: keepLiveCatalogExtension(
+                connector,
+                extension.catalog,
+                explores,
+            ),
+        },
+        dropped,
+    };
 };
 
 /**
@@ -225,7 +299,7 @@ export const getLiveExtension = (
     connector: ApiConnectorType,
     state: Pick<LiveSourceFieldState, 'scan'> &
         Partial<Pick<LiveSourceFieldState, 'legacy'>>,
-): Required<LiveExtension> =>
+): KeptLiveExtension =>
     keepLiveExtension(
         connector,
         state.scan
@@ -233,8 +307,34 @@ export const getLiveExtension = (
                   getLiveIntegration(connector).model,
                   state.scan.metadata,
               ) ?? {})
-            : (state.legacy?.extension ?? {}),
+            : withShortVendorText(state.legacy?.extension ?? {}),
     ).extension;
+
+/**
+ * A source's catalog: its integration's tables, each with the columns its
+ * last Refresh found after its own, then the tables only the Refresh knows.
+ */
+export const getLiveSourceCatalog = (
+    connector: ApiConnectorType,
+    state: Pick<LiveSourceFieldState, 'scan'> &
+        Partial<Pick<LiveSourceFieldState, 'legacy'>>,
+): LiveCatalog => {
+    const { catalog } = getLiveIntegration(connector).model;
+    const extension = getLiveExtension(connector, state).catalog;
+    return {
+        kind: catalog.kind,
+        tables: [
+            ...catalog.tables.map((table) => ({
+                ...table,
+                columns: [
+                    ...table.columns,
+                    ...(extension.columns[table.name] ?? []),
+                ],
+            })),
+            ...extension.tables,
+        ],
+    };
+};
 
 const legacyFieldSchema = z.object({
     name: z.string(),
@@ -423,10 +523,10 @@ export const getLiveSourceModels = (
     connector: ApiConnectorType,
     state: Pick<LiveSourceFieldState, 'scan'> &
         Partial<Pick<LiveSourceFieldState, 'legacy'>>,
-): LiveSourceModel[] => {
+): LiveSourceExplore[] => {
     const declared = getLiveIntegration(connector).model.explores;
     const extension = getLiveExtension(connector, state);
-    const fromCode = declared.map((definition, index): LiveSourceModel => {
+    const fromCode = declared.map((definition, index): LiveSourceExplore => {
         const fieldNames = new Set(
             [...definition.dimensions, ...definition.metrics].map(
                 ({ name }) => name,
@@ -456,7 +556,7 @@ export const getLiveSourceModels = (
         };
     });
     const fromRefresh = extension.explores.map(
-        (definition): LiveSourceModel => ({
+        (definition): LiveSourceExplore => ({
             name: definition.name,
             editModel: definition.name,
             definition,
@@ -489,8 +589,8 @@ export const pinLiveDefaults = ({
     fields,
     explores,
 }: {
-    previous: LiveSourceModel[];
-    next: LiveSourceModel[];
+    previous: LiveSourceExplore[];
+    next: LiveSourceExplore[];
     fields: LiveSourceFieldEdits;
     explores: LiveSourceExploreEdits;
 }): { fields: LiveSourceFieldEdits; explores: LiveSourceExploreEdits } =>
@@ -558,7 +658,7 @@ export const pinBuiltLiveItems = ({
     fields,
     explores,
 }: {
-    models: LiveSourceModel[];
+    models: LiveSourceExplore[];
     toExploreName: (model: string) => string;
     builtExploreNames: readonly string[];
     builtFieldIds: readonly string[];
@@ -618,17 +718,17 @@ export const getLiveRefreshSummary = ({
     next,
     toExploreName,
 }: {
-    previous: LiveSourceModel[];
-    next: LiveSourceModel[];
+    previous: LiveSourceExplore[];
+    next: LiveSourceExplore[];
     toExploreName: (model: string) => string;
-}): LiveSourceRefreshSummary => {
-    const fieldNames = (model: LiveSourceModel) =>
+}): Omit<LiveSourceRefreshSummary, 'changes'> => {
+    const fieldNames = (model: LiveSourceExplore) =>
         [...model.definition.dimensions, ...model.definition.metrics].map(
             ({ name }) => name,
         );
     const missingFrom = (
-        from: LiveSourceModel[],
-        to: LiveSourceModel[],
+        from: LiveSourceExplore[],
+        to: LiveSourceExplore[],
     ): {
         explores: string[];
         fields: Record<string, string[]>;

@@ -171,6 +171,7 @@ const buildUser = (
 ): SessionUser =>
     ({
         userUuid: 'userUuid',
+        isActive: true,
         organizationUuid,
         organizationName: 'organizationName',
         organizationCreatedAt: new Date(),
@@ -178,9 +179,9 @@ const buildUser = (
         ability: new Ability<PossibleAbilities>(abilities),
     }) as unknown as SessionUser;
 
-const buildService = (sendSheetsNotice = vi.fn()) =>
+const buildService = (sendSchedulerNotice = vi.fn()) =>
     new SchedulerService({
-        sendSheetsNotice,
+        sendSchedulerNotice,
         lightdashConfig: lightdashConfigMock,
         analytics: analyticsMock,
         schedulerModel: schedulerModel as unknown as SchedulerModel,
@@ -221,7 +222,7 @@ describe('SchedulerService', () => {
             scheduledTime: '2026-11-26T12:00:00.000Z',
             reason: 'A resource required by this Google Sheets sync could not be found.',
         } as const;
-        await buildService(send).deliverSheetsFailureNotice({
+        await buildService(send).deliverSchedulerNotice({
             schedulerUuid: scheduler.schedulerUuid,
             event,
             channel: 'email',
@@ -240,6 +241,28 @@ describe('SchedulerService', () => {
                 deliveryUrl: `${lightdashConfigMock.siteUrl}/generalSettings/projectManagement/${projectUuid}/scheduledDeliveries?needsAttention=true&nameSearch=Sales+%28EU%29+%26+Ops`,
             },
             'email',
+        );
+    });
+
+    it('links a paused delivery directly to its scheduler editor', async () => {
+        const send = vi.fn();
+        const scheduler = { ...chartSchedulerInPrivateSpace, projectUuid };
+        schedulerModel.getScheduler.mockResolvedValueOnce(scheduler);
+        await buildService(send).deliverSchedulerNotice({
+            schedulerUuid: scheduler.schedulerUuid,
+            event: {
+                type: 'deliveryPaused',
+                notificationId: 'pause-id',
+                reason: 'No destinations',
+            },
+            channel: 'inApp',
+        });
+        expect(send).toHaveBeenCalledWith(
+            expect.objectContaining({
+                ownerUuid: scheduler.createdBy,
+                deliveryUrl: `/projects/${projectUuid}/saved/${scheduler.savedChartUuid}/view?scheduler_uuid=${scheduler.schedulerUuid}`,
+            }),
+            'inApp',
         );
     });
 
@@ -529,7 +552,7 @@ describe('SchedulerService', () => {
                     joinChannels: vi.fn(async () => {}),
                 };
                 const appSendService = new SchedulerService({
-                    sendSheetsNotice: vi.fn(),
+                    sendSchedulerNotice: vi.fn(),
                     lightdashConfig: lightdashConfigMock,
                     analytics: analyticsMock,
                     schedulerModel: {} as SchedulerModel,
@@ -1052,7 +1075,7 @@ describe('SchedulerService', () => {
                 ),
             };
             const appListService = new SchedulerService({
-                sendSheetsNotice: vi.fn(),
+                sendSchedulerNotice: vi.fn(),
                 lightdashConfig: lightdashConfigMock,
                 analytics: analyticsMock,
                 schedulerModel:
@@ -1220,9 +1243,13 @@ describe('SchedulerService', () => {
             const userService = {
                 getRefreshToken: vi.fn(async () => 'refresh-token'),
             };
+            const reassignEmailClient = {
+                canSendEmail: vi.fn(() => true),
+                sendGenericNotificationEmail: vi.fn(async () => {}),
+            };
 
             const reassignService = new SchedulerService({
-                sendSheetsNotice: vi.fn(),
+                sendSchedulerNotice: vi.fn(),
                 lightdashConfig: lightdashConfigMock,
                 analytics: analyticsMock,
                 schedulerModel:
@@ -1234,7 +1261,7 @@ describe('SchedulerService', () => {
                 projectModel: projectModel as unknown as ProjectModel,
                 schedulerClient: schedulerClient as unknown as SchedulerClient,
                 slackClient: {} as SlackClient,
-                emailClient: {} as EmailClient,
+                emailClient: reassignEmailClient as unknown as EmailClient,
                 userModel: userModel as unknown as UserModel,
                 googleDriveClient: {} as GoogleDriveClient,
                 userService: userService as unknown as UserService,
@@ -1243,8 +1270,158 @@ describe('SchedulerService', () => {
                     spacePermissionService as unknown as SpacePermissionService,
             });
 
-            return { reassignService, reassignSchedulerModel };
+            return {
+                reassignService,
+                reassignSchedulerModel,
+                reassignEmailClient,
+            };
         };
+
+        const otherUser = (user: SessionUser): SessionUser => ({
+            ...user,
+            userUuid: 'newOwnerUuid',
+            email: 'new-owner@example.com',
+        });
+        const projectAdminRules: RawRuleOf<Ability<PossibleAbilities>>[] = [
+            {
+                subject: 'ScheduledDeliveries',
+                action: ['manage'],
+                conditions: { organizationUuid },
+            },
+            {
+                subject: 'GoogleSheets',
+                action: ['manage'],
+                conditions: { organizationUuid },
+            },
+            {
+                subject: 'ScheduledDeliveries',
+                action: ['create'],
+                conditions: { projectUuid },
+            },
+            {
+                subject: 'GoogleSheets',
+                action: ['create'],
+                conditions: { projectUuid },
+            },
+        ];
+        const projectAdmin = buildUser(projectAdminRules);
+        const orgAdmin = buildUser([
+            ...projectAdminRules,
+            {
+                subject: 'Organization',
+                action: ['manage'],
+                conditions: { organizationUuid },
+            },
+        ]);
+
+        test('should throw ForbiddenError when a non-admin names another user as the new owner', async () => {
+            const newOwner = otherUser(newOwnerWithGoogleSheets);
+            const { reassignService, reassignSchedulerModel } =
+                buildReassignService(newOwner);
+
+            await expect(
+                reassignService.reassignSchedulerOwner(
+                    projectAdmin,
+                    projectUuid,
+                    [gsheetsScheduler.schedulerUuid],
+                    newOwner.userUuid,
+                ),
+            ).rejects.toThrowError(ForbiddenError);
+
+            expect(reassignSchedulerModel.updateOwner).not.toHaveBeenCalled();
+        });
+
+        test('should let an org admin name another user and notify the new owner', async () => {
+            const newOwner = otherUser(newOwnerWithGoogleSheets);
+            const {
+                reassignService,
+                reassignSchedulerModel,
+                reassignEmailClient,
+            } = buildReassignService(newOwner);
+
+            await reassignService.reassignSchedulerOwner(
+                orgAdmin,
+                projectUuid,
+                [gsheetsScheduler.schedulerUuid],
+                newOwner.userUuid,
+            );
+
+            expect(reassignSchedulerModel.updateOwner).toHaveBeenCalledWith(
+                [gsheetsScheduler.schedulerUuid],
+                newOwner.userUuid,
+            );
+            expect(
+                reassignEmailClient.sendGenericNotificationEmail,
+            ).toHaveBeenCalledWith(
+                [newOwner.email],
+                expect.any(String),
+                expect.any(String),
+                expect.stringContaining('1 scheduled delivery'),
+            );
+        });
+
+        test('should let a non-admin take ownership themselves without a notification', async () => {
+            const {
+                reassignService,
+                reassignSchedulerModel,
+                reassignEmailClient,
+            } = buildReassignService(projectAdmin);
+
+            await reassignService.reassignSchedulerOwner(
+                projectAdmin,
+                projectUuid,
+                [gsheetsScheduler.schedulerUuid],
+                projectAdmin.userUuid,
+            );
+
+            expect(reassignSchedulerModel.updateOwner).toHaveBeenCalledWith(
+                [gsheetsScheduler.schedulerUuid],
+                projectAdmin.userUuid,
+            );
+            expect(
+                reassignEmailClient.sendGenericNotificationEmail,
+            ).not.toHaveBeenCalled();
+        });
+
+        test('should throw ForbiddenError when a service account names another user, even with org admin abilities', async () => {
+            const newOwner = otherUser(newOwnerWithGoogleSheets);
+            const { reassignService, reassignSchedulerModel } =
+                buildReassignService(newOwner);
+
+            await expect(
+                reassignService.reassignSchedulerOwner(
+                    { ...orgAdmin, serviceAccount: { uuid: 'saUuid' } },
+                    projectUuid,
+                    [gsheetsScheduler.schedulerUuid],
+                    newOwner.userUuid,
+                ),
+            ).rejects.toThrowError(ForbiddenError);
+
+            expect(reassignSchedulerModel.updateOwner).not.toHaveBeenCalled();
+        });
+
+        test.each([
+            ['a non-admin', projectAdmin],
+            [
+                'a service account',
+                { ...orgAdmin, serviceAccount: { uuid: 'saUuid' } },
+            ],
+        ])(
+            'should throw ForbiddenError on the bulk path when %s names another user',
+            async (_, actor) => {
+                const { reassignService } = buildReassignService(
+                    otherUser(newOwnerWithGoogleSheets),
+                );
+
+                await expect(
+                    reassignService.reassignUserSchedulers(
+                        actor,
+                        'currentOwnerUuid',
+                        'newOwnerUuid',
+                    ),
+                ).rejects.toThrowError(ForbiddenError);
+            },
+        );
 
         test('should throw ForbiddenError when actor lacks manage:GoogleSheets for a GSHEETS scheduler', async () => {
             const { reassignService, reassignSchedulerModel } =
@@ -1274,6 +1451,25 @@ describe('SchedulerService', () => {
                     newOwnerWithoutGoogleSheets.userUuid,
                 ),
             ).rejects.toThrowError(ForbiddenError);
+
+            expect(reassignSchedulerModel.updateOwner).not.toHaveBeenCalled();
+        });
+
+        test('should throw ForbiddenError when the new owner is deactivated', async () => {
+            const { reassignService, reassignSchedulerModel } =
+                buildReassignService({
+                    ...newOwnerWithGoogleSheets,
+                    isActive: false,
+                });
+
+            await expect(
+                reassignService.reassignSchedulerOwner(
+                    actorWithGoogleSheets,
+                    projectUuid,
+                    [gsheetsScheduler.schedulerUuid],
+                    newOwnerWithGoogleSheets.userUuid,
+                ),
+            ).rejects.toThrowError('New owner must be an active user');
 
             expect(reassignSchedulerModel.updateOwner).not.toHaveBeenCalled();
         });
@@ -1346,7 +1542,7 @@ describe('SchedulerService', () => {
             };
 
             const updateService = new SchedulerService({
-                sendSheetsNotice: vi.fn(),
+                sendSchedulerNotice: vi.fn(),
                 lightdashConfig: lightdashConfigMock,
                 analytics: analyticsMock,
                 schedulerModel:
@@ -1551,7 +1747,7 @@ describe('SchedulerService', () => {
             };
             const getRefreshToken = vi.fn().mockResolvedValue('refresh-token');
             const appService = new SchedulerService({
-                sendSheetsNotice: vi.fn(),
+                sendSchedulerNotice: vi.fn(),
                 lightdashConfig: lightdashConfigMock,
                 analytics: analyticsMock,
                 schedulerModel: appSchedulerModel as unknown as SchedulerModel,
@@ -2041,7 +2237,7 @@ describe('SchedulerService', () => {
             };
             const addScheduledDeliveryJob = vi.fn(async () => ({}));
             const appUpdateService = new SchedulerService({
-                sendSheetsNotice: vi.fn(),
+                sendSchedulerNotice: vi.fn(),
                 lightdashConfig: lightdashConfigMock,
                 analytics: analyticsMock,
                 schedulerModel:
@@ -2380,7 +2576,7 @@ describe('checkForStuckJobs', () => {
         };
         const model = { logSchedulerJob: vi.fn(async () => {}) };
         const service = new SchedulerService({
-            sendSheetsNotice: vi.fn(),
+            sendSchedulerNotice: vi.fn(),
             lightdashConfig: {
                 ...lightdashConfigMock,
                 scheduler: {

@@ -10,7 +10,6 @@ import type {
     ApiAiAgentAdminConversationsResponse,
     ApiAiAgentAdminEvalPromptsResponse,
     ApiAiAgentAdminEvalsResponse,
-    ApiAiAgentAdminMemoriesResponse,
     ApiAiAgentAdminPromptActivityResponse,
     ApiAiAgentArtifactResponse,
     ApiAiAgentArtifactVizQueryResponse,
@@ -19,7 +18,6 @@ import type {
     ApiAiAgentEvaluationRunResultsResponse,
     ApiAiAgentEvaluationRunSummaryListResponse,
     ApiAiAgentEvaluationSummaryListResponse,
-    ApiAiAgentMemoryResponse,
     ApiAiAgentNodeCitationPipelineResponse,
     ApiAiAgentProjectThreadSummaryListResponse,
     ApiAiAgentReviewItemActivityResponse,
@@ -42,7 +40,6 @@ import type {
     ApiAiAgentThreadShareResponse,
     ApiAiAgentThreadSummaryListResponse,
     ApiAiAgentThreadWorkstreamsResponse,
-    ApiAiAgentUserMemoriesResponse,
     ApiAiCreditDailyUsageResponse,
     ApiAiCreditUsageResponse,
     ApiAiGenerateChartMetadataResponse,
@@ -95,8 +92,13 @@ import type {
     ApiListDataAppVizsResponse,
     ApiListRegistryChartTypesResponse,
     ApiLiveSourceAccessResponse,
+    ApiLiveSourceAsCodeListResponse,
     ApiLiveSourceContentUsageResponse,
     ApiLiveSourceFieldsResponse,
+    ApiLiveSourceModelAsCodeUpsertResponse,
+    ApiLiveSourceModelResponse,
+    ApiLiveSourceModelsAsCodeResponse,
+    ApiLiveSourceModelsResponse,
     ApiLiveSourceRefreshResponse,
     ApiManagedAgentActionResponse,
     ApiManagedAgentRunResponse,
@@ -112,7 +114,6 @@ import type {
     ApiProjectAiCredentialResponse,
     ApiProjectHomepageOrNullResponse,
     ApiProjectHomepageResponse,
-    ApiPromoteAiAgentMemoryResponse,
     ApiPromoteAppDiffResponse,
     ApiPromoteAppResponse,
     ApiReattachableLiveSourcesResponse,
@@ -198,6 +199,7 @@ import {
 import { type ApiGetSpotlightTableConfig } from './api/spotlight';
 import { type ApiSuccessEmpty } from './api/success';
 import { type UUID } from './api/uuid';
+import { type ApiLiveSqlTables } from './apiSourceExplore';
 import { type Account } from './auth';
 import {
     type ApiAwsWebIdentityAudienceResponse,
@@ -342,7 +344,10 @@ import type {
     LinearProject,
     LinearTeam,
 } from './linear';
-import { type LiveResultNotice } from './liveResultNotices';
+import {
+    type LiveDefaultDateRangeNotice,
+    type LiveTruncatedNotice,
+} from './liveResultNotices';
 import {
     type ApiCompiledMergeQueryResults,
     type MergeFieldOrigins,
@@ -769,6 +774,14 @@ export type HealthState = {
         valid: boolean;
     };
     mode: LightdashMode;
+    /** Public demo settings. Empty unless `mode` is `demo`. */
+    demo: {
+        /**
+         * Projects the demo's project picker offers, in display order
+         * (`DEMO_PROJECT_PICKER_PROJECT_UUIDS`). Empty turns the picker off.
+         */
+        projectPickerProjectUuids: string[];
+    };
     version: string;
     mobile: {
         minimumSupportedVersion: {
@@ -845,7 +858,10 @@ export type HealthState = {
             enabled: boolean;
         };
         databricks: {
+            /** An instance-wide OAuth client is configured */
             enabled: boolean;
+            /** Projects may set their own OAuth client for user sign-in */
+            allowProjectOauthClient: boolean;
         };
         mobileLogin?: {
             loginExperienceVersion: 1;
@@ -1310,7 +1326,9 @@ export type QueryResultsMetadata = {
      * What a live source result leaves out, such as rows past the
      * integration's cap; absent for other queries.
      */
-    liveResultNotices?: LiveResultNotice[];
+    liveResultNotices?: LiveTruncatedNotice[];
+    /** The dates a live source read by default, when the query named none. */
+    liveDefaultDateRange?: LiveDefaultDateRangeNotice;
 };
 
 export type ReadyQueryResultsPage = ResultsPaginationMetadata<ResultRow> & {
@@ -1705,6 +1723,7 @@ type ApiResults =
     | ApiPromotionChangesResponse['results']
     | ApiWarehouseTableFields['results']
     | ApiWarehouseTablesCatalog['results']
+    | ApiLiveSqlTables['results']
     | ApiTogglePinnedItem['results']
     | ApiOrganizationMemberProfiles['results']
     | ApiSqlChart['results']
@@ -1767,8 +1786,13 @@ type ApiResults =
     | ApiVirtualViewAsCodeUpsertResponse['results']
     | ApiExternalConnectionAsCodeListResponse['results']
     | ApiExternalConnectionAsCodeUpsertResponse['results']
+    | ApiLiveSourceAsCodeListResponse['results']
+    | ApiLiveSourceModelsAsCodeResponse['results']
+    | ApiLiveSourceModelAsCodeUpsertResponse['results']
     | ApiLiveSourceContentUsageResponse['results']
     | ApiLiveSourceFieldsResponse['results']
+    | ApiLiveSourceModelsResponse['results']
+    | ApiLiveSourceModelResponse['results']
     | ApiLiveSourceRefreshResponse['results']
     | ApiLiveSourceAccessResponse['results']
     | ApiExplorePrefixCheckResponse['results']
@@ -1818,9 +1842,6 @@ type ApiResults =
     | ApiDownloadAsyncQueryResults
     | ApiDownloadAsyncQueryResultsAsXlsx
     | ApiAiAgentThreadResponse['results']
-    | ApiAiAgentMemoryResponse['results']
-    | ApiPromoteAiAgentMemoryResponse['results']
-    | ApiAiAgentUserMemoriesResponse['results']
     | ApiAiAgentThreadMessageVizResponse['results']
     | ApiAiAgentThreadMessageVizQueryResponse['results']
     | ApiAiAgentArtifactVizQueryResponse['results']
@@ -1844,7 +1865,6 @@ type ApiResults =
     | ApiAiAgentThreadDumpResponse['results']
     | ApiAiAgentAdminEvalPromptsResponse['results']
     | ApiAiAgentAdminEvalsResponse['results']
-    | ApiAiAgentAdminMemoriesResponse['results']
     | ApiAiAgentAdminPromptActivityResponse['results']
     | ApiMcpActivityResponse['results']
     | ApiMcpActivityStatsResponse['results']

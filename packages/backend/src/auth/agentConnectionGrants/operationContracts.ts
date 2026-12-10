@@ -166,6 +166,7 @@ const operationContracts = {
     },
     'QueryController.getQueryHistory': pathProject,
     'SqlRunnerController.getTables': pathProject,
+    'SqlRunnerController.getLiveSqlTables': pathProject,
     'SqlRunnerController.getTableFields': pathProject,
     'SqlRunnerController.refreshSqlRunnerCatalog': pathProject,
     'SqlRunnerController.deleteSqlChart': {
@@ -228,6 +229,7 @@ const operationContracts = {
     'ProjectCoderController.getCodeSpaces': pathProject,
     'ProjectCoderController.getAiAgentsAsCode': pathProject,
     'ProjectCoderController.getExternalConnectionsAsCode': pathProject,
+    'ProjectCoderController.getLiveSourcesAsCode': pathProject,
     'ProjectCoderController.getDocumentsAsCode': pathProject,
     'ProjectCoderController.getHomepagesAsCode': pathProject,
     'ProjectCoderController.getContentAsCodeUploadAdvisory': pathProject,

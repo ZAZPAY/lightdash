@@ -364,6 +364,13 @@ const runCell = async (
             results = { batchNumber: 0, exploreCount: 1 };
         else if (url.endsWith('/finalize'))
             results = { exploreCount: 1, status: 'completed' };
+        else if (url.includes('/code/liveSources?'))
+            results = {
+                liveSources: [],
+                missingExplorePrefixes: [],
+                offset: 0,
+                total: 0,
+            };
         else if (url.includes('/code/charts?'))
             results = {
                 charts: [],
@@ -944,6 +951,20 @@ const extendedCells: ExtendedCell[] = [
             total: 0,
         }),
         evidence: 'An external connection was not found.',
+        successCode: 0,
+    },
+    {
+        name: 'live-sources',
+        args: [...downloadArgs, '--include-live-sources'],
+        target: '/code/liveSources?offset=0',
+        selected: true,
+        success: (marker) => ({
+            liveSources: [],
+            missingSlugs: [marker],
+            offset: 0,
+            total: 0,
+        }),
+        evidence: 'A live source was not found.',
         successCode: 0,
     },
     {

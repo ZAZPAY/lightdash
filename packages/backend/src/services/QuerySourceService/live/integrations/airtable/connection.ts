@@ -10,7 +10,7 @@ import {
 } from '@lightdash/common';
 import { z } from 'zod';
 import { readRule, type LiveConnection, type LiveTestSummary } from '../../sdk';
-import { readAirtableTables } from './model';
+import { readAirtableTables } from './catalog';
 
 const CATALOG = LIVE_INTEGRATION_CATALOG[ApiConnectorType.AIRTABLE];
 
@@ -73,4 +73,9 @@ export const airtableConnection: LiveConnection<ApiConnectorType.AIRTABLE> = {
     describeTarget: ({ settings: { baseId }, targetLabel }) =>
         `Airtable base ${targetLabel ?? baseId}: the records of each of its tables`,
     summarizeTest: summarizeAirtableTest,
+    testRequest: ({ baseId }) => ({
+        method: 'GET',
+        path: getAirtableTablesPath(baseId),
+        body: undefined,
+    }),
 };

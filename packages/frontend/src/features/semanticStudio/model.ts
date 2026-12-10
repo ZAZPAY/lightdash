@@ -62,6 +62,8 @@ export type Source = {
     integration?: ApiConnectorType;
     /** The live source's connection, for saving its fields. */
     connectionUuid?: string;
+    /** The live source's name, which prefixes its explores and names it in `lightdash download`. */
+    liveSourceSlug?: string;
     /** Its settings page; null when it has none. */
     settingsPath: string | null;
 };
@@ -236,6 +238,29 @@ export type NodeRef =
     | { type: 'group'; sourceId: string; path: string[] }
     | { type: 'explore'; exploreId: string }
     | { type: 'field'; exploreId: string; fieldId: string };
+
+/** Whether a node belongs to the project's live sources. */
+export const isLiveNode = (project: Project, ref: NodeRef): boolean => {
+    switch (ref.type) {
+        case 'kind':
+            return ref.kind === 'live';
+        case 'source':
+        case 'group':
+            return getSource(project, ref.sourceId).kind === 'live';
+        case 'explore':
+        case 'field': {
+            const explore = project.explores.find(
+                ({ id }) => id === ref.exploreId,
+            );
+            return (
+                explore !== undefined &&
+                getSource(project, explore.sourceId).kind === 'live'
+            );
+        }
+        default:
+            return false;
+    }
+};
 
 export type TreeNode = {
     key: string;

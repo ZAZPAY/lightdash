@@ -256,7 +256,6 @@ const buildAgentTools = (overrides: Partial<AiAgentArgs>) => {
         enableReadPinnedThread: true,
         enableFilterExpressions: true,
         projectContextEnabled: true,
-        aiAgentMemoryEnabled: true,
         decisions: new AiDecisionClient({
             apiKey: null,
             model: 'test',
@@ -311,6 +310,7 @@ it('covers common agent definitions and all runtime variants without stale entri
         {},
         { enableComposerQueries: true },
         { enableAskUser: true },
+        { enablePageTools: true },
         { enableContentTools: false },
         {
             studio: {

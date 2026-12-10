@@ -6,6 +6,7 @@ import {
     type ToolComposerQueriesArgs,
     type ToolComposerQueryNode,
     WarehouseTypes,
+    type UiStringResolver,
 } from '@lightdash/common';
 import {
     Box,
@@ -41,10 +42,10 @@ import { useMergeNodeCopy } from '../../../../../../../features/composerCharts/l
 import {
     useApiSourceExploreConnectionUuid,
     useLiveSourceExplore,
-} from '../../../../../../../features/externalConnections/liveSources/apiSourceExplore';
-import { getLiveSource } from '../../../../../../../features/externalConnections/liveSources/liveSourceCatalog';
-import { LiveSourceIcon } from '../../../../../../../features/externalConnections/liveSources/LiveSourceIcon';
-import { useLiveSourceConnection } from '../../../../../../../features/externalConnections/liveSources/useLiveSourceConnection';
+} from '../../../../../../../features/liveSources/apiSourceExplore';
+import { getLiveSource } from '../../../../../../../features/liveSources/liveSourceCatalog';
+import { LiveSourceIcon } from '../../../../../../../features/liveSources/LiveSourceIcon';
+import { useLiveSourceConnection } from '../../../../../../../features/liveSources/useLiveSourceConnection';
 import { useUiStrings } from '../../../../../../providers/Embed/useUiStrings';
 import shimmerStyles from '../../shimmer.module.css';
 import {
@@ -88,6 +89,7 @@ const LIVE_SOURCE_PRESENTATION = {
 const getNodePresentation = (
     node: ToolComposerQueryNode,
     titlesByNodeId: Record<string, string>,
+    getUiString: UiStringResolver,
 ) => {
     switch (node.sourceType) {
         case QuerySourceType.SEMANTIC_LAYER:
@@ -116,7 +118,7 @@ const getNodePresentation = (
             );
             return {
                 icon: IconGitMerge,
-                badge: 'DuckDB compose',
+                badge: getUiString('aiAgent.composer.engine'),
                 detail: readsDetail(references),
             } as const;
         }
@@ -355,6 +357,7 @@ const ComposerQueryNode: FC<{
     nodeStatus?: ComposerQueryNodeStatus;
     approval?: SqlApprovalTarget;
 }> = ({ node, queries, titlesByNodeId, nodeStatus, approval }) => {
+    const getUiString = useUiStrings();
     const exploreConnectionUuid = useApiSourceExploreConnectionUuid(
         node.sourceType === QuerySourceType.SEMANTIC_LAYER
             ? node.exploreName
@@ -367,7 +370,7 @@ const ComposerQueryNode: FC<{
     const liveSource = useLiveSourceConnection(liveSourceConnectionUuid);
     const presentation = liveSourceConnectionUuid
         ? LIVE_SOURCE_PRESENTATION
-        : getNodePresentation(node, titlesByNodeId);
+        : getNodePresentation(node, titlesByNodeId, getUiString);
     // Only nodes awaiting approval open by default; a user toggle wins until
     // the status changes.
     const defaultOpen = nodeStatus?.status === 'awaiting_approval';

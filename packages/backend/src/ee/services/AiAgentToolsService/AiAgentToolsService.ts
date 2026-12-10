@@ -30,6 +30,7 @@ import {
     filterStaticFilterAutocompleteValues,
     findFieldByIdInExplore,
     ForbiddenError,
+    fromLiveResultNoticesMetadata,
     getAppDisplayName,
     getComposerChartPatchSql,
     getComposerChartSaveDraft,
@@ -305,7 +306,7 @@ type SearchContentResult = Awaited<
 const COMPOSER_NODE_ERROR_MAX_CHARS = 4096;
 
 const composerChartChangedWhileWaiting = (slug: string) =>
-    `Composer chart "${slug}" changed while this edit waited, so it was not saved. Read it again and reapply the change.`;
+    `Fusion query "${slug}" changed while this edit waited, so it was not saved. Read it again and reapply the change.`;
 
 /** What an agent edit of a space-owned composer chart writes. */
 type SpaceComposerChartEdit = {
@@ -333,7 +334,7 @@ export const SQL_CHART_SAVE_PERMISSION_MESSAGE =
     'You do not have the SQL chart save permission (manage custom SQL) in this project, so SQL charts cannot be saved. Do not retry; ask the user to get this permission or save a chart built from an explore instead.';
 
 const COMPOSER_CHART_SQL_DISABLED_MESSAGE =
-    'Adding warehouse SQL to a composer chart needs SQL mode, which is not enabled for this agent. Do not retry; change the chart without new SQL, or ask an admin to enable SQL mode.';
+    'Adding warehouse SQL to a fusion query needs SQL mode, which is not enabled for this agent. Do not retry; change the chart without new SQL, or ask an admin to enable SQL mode.';
 
 const READ_ONLY_SPACE_MESSAGE =
     'This space is read-only for this agent. Save the content to one of its writable spaces instead.';
@@ -349,6 +350,7 @@ type BoundResource = {
 export type AiAgentToolsRuntimeContext = {
     user: SessionUser;
     account: Account;
+    isEmbedActor: boolean;
     organizationUuid: string;
     projectUuid: string;
     source: AiAgentToolsSource;
@@ -1180,11 +1182,11 @@ export class AiAgentToolsService extends BaseService {
                 const run = await this.runComposerQueries(context, {
                     ...args,
                     deadlineMs: Date.now() + 5 * 60 * 1000,
-                    timeoutMessage: 'Composer query timed out after 5 minutes.',
+                    timeoutMessage: 'Pipeline timed out after 5 minutes.',
                 });
                 if (run.status === 'running') {
                     throw new UnexpectedServerError(
-                        'Composer query returned running after its timeout',
+                        'Pipeline returned running after its timeout',
                     );
                 }
                 return run;
@@ -1291,6 +1293,26 @@ export class AiAgentToolsService extends BaseService {
                 runtime.findFields,
             ),
         };
+    }
+
+    /** Tools reserved for a registered account acting directly. */
+    private async assertRegisteredToolActor(
+        context: AiAgentToolsRuntimeContext,
+        objectType: string,
+        action: string,
+        message: string,
+    ): Promise<void> {
+        if (context.isEmbedActor) {
+            await this.recordRefusal(
+                context,
+                objectType,
+                action,
+                'agent_scope',
+                'embed_actor_forbidden',
+            );
+            throw new ForbiddenError(message);
+        }
+        assertRegisteredAccount(context.account);
     }
 
     private recordRefusal(
@@ -2840,6 +2862,12 @@ export class AiAgentToolsService extends BaseService {
                 withTheme: themeSlug !== null,
             },
             async () => {
+                await this.assertRegisteredToolActor(
+                    context,
+                    'app',
+                    'create',
+                    'Data apps cannot be generated from an embedded AI agent thread.',
+                );
                 await this.assertThreadNotBound(
                     context,
                     'data_app',
@@ -3157,6 +3185,12 @@ export class AiAgentToolsService extends BaseService {
                 withTheme: themeSlug !== null,
             },
             async () => {
+                await this.assertRegisteredToolActor(
+                    context,
+                    'app',
+                    'update',
+                    'Data apps cannot be changed from an embedded AI agent thread.',
+                );
                 await this.assertThreadNotBound(
                     context,
                     'data_app',
@@ -3479,7 +3513,7 @@ export class AiAgentToolsService extends BaseService {
         composerChartUuidOrSlug: UuidOrSlug,
         action: 'read' | 'update',
     ) {
-        const notFound = `Composer chart "${composerChartUuidOrSlug}" was not found`;
+        const notFound = `Fusion query "${composerChartUuidOrSlug}" was not found`;
         await this.assertComposerChartsEnabled(context, notFound);
         const { account } = context;
         assertRegisteredAccount(account);
@@ -4356,7 +4390,7 @@ export class AiAgentToolsService extends BaseService {
                 objectType: 'composer_chart',
                 action: 'update',
                 bound,
-                reason: 'Only composer charts on that dashboard can be edited.',
+                reason: 'Only fusion queries on that dashboard can be edited.',
             });
         }
         const patched: unknown = JsonPatch.applyPatch(
@@ -4377,7 +4411,7 @@ export class AiAgentToolsService extends BaseService {
                 (current.content.dashboardSlug ?? null)
         ) {
             throw new ParameterError(
-                'slug, contentType and dashboardSlug of a composer chart cannot change.',
+                'slug, contentType and dashboardSlug of a fusion query cannot change.',
             );
         }
         const { versionUuid } =
@@ -4579,7 +4613,7 @@ export class AiAgentToolsService extends BaseService {
         }
         if (!context.threadUuid) {
             throw new ParameterError(
-                'Composer charts can only be saved from a query node inside a conversation.',
+                'Fusion queries can only be saved from a query node inside a conversation.',
             );
         }
         return {
@@ -4606,7 +4640,7 @@ export class AiAgentToolsService extends BaseService {
             otherUnreadNodeIds: [],
             sampleNodeIds: [],
             deadlineMs: Date.now() + 5 * 60 * 1000,
-            timeoutMessage: 'Composer query timed out after 5 minutes.',
+            timeoutMessage: 'Pipeline timed out after 5 minutes.',
         });
         if (run.status !== 'success') {
             throw new ParameterError(
@@ -4685,7 +4719,7 @@ export class AiAgentToolsService extends BaseService {
         });
         if (draft.status === 'unavailable') {
             throw new ParameterError(
-                `Node "${nodeId}" cannot be saved as a composer chart: ${draft.reason}.`,
+                `Node "${nodeId}" cannot be saved as a fusion query: ${draft.reason}.`,
             );
         }
         return { pipeline: draft.pipeline, chart: draft.chart };
@@ -4753,13 +4787,13 @@ export class AiAgentToolsService extends BaseService {
                     bound,
                     reason:
                         bound.type === 'dashboard'
-                            ? `Composer charts can only be saved to that dashboard. Set dashboardSlug to "${bound.slug}".`
+                            ? `Fusion queries can only be saved to that dashboard. Set dashboardSlug to "${bound.slug}".`
                             : 'New content cannot be created here. Edit that chart instead.',
                 });
             }
             if (spaceSlug === null) {
                 throw new ParameterError(
-                    'A composer chart saved without a dashboard needs a spaceSlug.',
+                    'A fusion query saved without a dashboard needs a spaceSlug.',
                 );
             }
             return {
@@ -4784,7 +4818,7 @@ export class AiAgentToolsService extends BaseService {
                 objectType: 'composer_chart',
                 action: 'create',
                 bound,
-                reason: 'Composer charts can only be saved to that dashboard.',
+                reason: 'Fusion queries can only be saved to that dashboard.',
             });
         }
         await this.assertDashboardSpaceInScope(
@@ -4811,7 +4845,7 @@ export class AiAgentToolsService extends BaseService {
         const { name, description } = content;
         await this.assertComposerChartsEnabled(
             context,
-            'Composer charts are not enabled for this organization',
+            'Saved fusion queries are not enabled for this organization',
         );
         const owner = await this.getComposerChartCreateOwner(context, content);
 
@@ -5209,6 +5243,12 @@ export class AiAgentToolsService extends BaseService {
                 resourceUuidOrSlug: args.resourceUuidOrSlug,
             },
             async () => {
+                await this.assertRegisteredToolActor(
+                    context,
+                    'scheduler',
+                    'create',
+                    'Scheduled deliveries cannot be created from an embedded AI agent thread.',
+                );
                 const notFoundMessage = `${
                     args.resourceType === 'chart' ? 'Chart' : 'Dashboard'
                 } "${args.resourceUuidOrSlug}" was not found`;
@@ -5923,7 +5963,7 @@ export class AiAgentToolsService extends BaseService {
             await this.findComposerChartForAgent(context, chartSlug, 'read');
         if (composerChart.dashboardSlug) {
             throw new ParameterError(
-                `Composer chart "${chartSlug}" belongs to the dashboard "${composerChart.dashboardSlug}". To run it, use source type "dashboardChart" with dashboardSlug "${composerChart.dashboardSlug}".`,
+                `Fusion query "${chartSlug}" belongs to the dashboard "${composerChart.dashboardSlug}". To run it, use source type "dashboardChart" with dashboardSlug "${composerChart.dashboardSlug}".`,
             );
         }
         return { composerChartUuid, tile: null };
@@ -5934,7 +5974,7 @@ export class AiAgentToolsService extends BaseService {
         chartSlug: string,
         dashboardSlug: string,
     ) {
-        const notFound = `Composer chart ${chartSlug} not found on dashboard ${dashboardSlug}`;
+        const notFound = `Fusion query ${chartSlug} not found on dashboard ${dashboardSlug}`;
         await this.assertComposerChartsEnabled(context, notFound);
         const dashboard = await this.dashboardService.getByIdOrSlug(
             context.user,
@@ -6029,7 +6069,7 @@ export class AiAgentToolsService extends BaseService {
                 );
                 if (!terminal) {
                     throw new UnexpectedServerError(
-                        `Composer chart "${summary.slug}" ran without its final node`,
+                        `Fusion query "${summary.slug}" ran without its final node`,
                     );
                 }
                 const limit = this.lightdashConfig.ai.copilot.maxQueryLimit;
@@ -6120,6 +6160,9 @@ export class AiAgentToolsService extends BaseService {
                     pageSize: limit,
                     // limit is already validated against the AI row limit
                     maxPageSize: limit,
+                    userAttributeOverrides: context.userAttributeOverrides,
+                    intrinsicUserAttributeOverrides:
+                        context.intrinsicUserAttributeOverrides,
                 });
 
             if (queryResults.status === QueryHistoryStatus.READY) {
@@ -6148,6 +6191,14 @@ export class AiAgentToolsService extends BaseService {
                     columns: Object.keys(queryResults.columns),
                     rowCount: rows.length,
                     executionStats,
+                    ...(queryResults.metadata?.liveResultNotices ||
+                    queryResults.metadata?.liveDefaultDateRange
+                        ? {
+                              liveResultNotices: fromLiveResultNoticesMetadata(
+                                  queryResults.metadata,
+                              ),
+                          }
+                        : {}),
                 };
             }
 
@@ -6493,6 +6544,9 @@ export class AiAgentToolsService extends BaseService {
             aiAccessOnly: true,
             pageSize,
             maxPageSize: DEFAULT_COMPOSER_QUERY_MAX_LIMIT,
+            userAttributeOverrides: context.userAttributeOverrides,
+            intrinsicUserAttributeOverrides:
+                context.intrinsicUserAttributeOverrides,
         });
     }
 
@@ -6671,7 +6725,7 @@ export class AiAgentToolsService extends BaseService {
                 const failed = await this.failComposerRun(
                     context,
                     submissions,
-                    'Composer query failed.',
+                    'Pipeline failed.',
                     // AsyncQueryService reports the query's own error
                     { cause: null, reportedAtSource: true },
                 );
@@ -6680,7 +6734,7 @@ export class AiAgentToolsService extends BaseService {
                     ? failed
                     : {
                           ...failed,
-                          error: `Composer query failed: ${truncateMiddle(
+                          error: `Pipeline failed: ${truncateMiddle(
                               queryResults.error ?? 'Unknown error',
                               COMPOSER_NODE_ERROR_MAX_CHARS,
                           )}`,
@@ -6691,7 +6745,7 @@ export class AiAgentToolsService extends BaseService {
                 return this.failComposerRun(
                     context,
                     submissions,
-                    'Composer query was cancelled.',
+                    'Pipeline was cancelled.',
                     { cause: null, reportedAtSource: false },
                 );
             }
@@ -7787,6 +7841,7 @@ export class AiAgentToolsService extends BaseService {
         const documents = results.data.filter(
             (item) =>
                 item.contentType === ContentType.DOCUMENT &&
+                (!context.isEmbedActor || item.space !== null) &&
                 (!verifiedOnly || item.verification !== null),
         );
         if (documents.length === 0) {
@@ -7883,7 +7938,11 @@ export class AiAgentToolsService extends BaseService {
         action: 'read' | 'create' | 'update',
     ): Promise<string | null> {
         if (document.spaceUuid === null) {
-            if (document.createdByUserUuid !== context.user.userUuid) {
+            // An embed shares its actor between viewers, so it has no personal Documents.
+            if (
+                context.isEmbedActor ||
+                document.createdByUserUuid !== context.user.userUuid
+            ) {
                 await this.recordRefusal(
                     context,
                     'document',
@@ -7981,6 +8040,18 @@ export class AiAgentToolsService extends BaseService {
         });
         if (context.source === 'ai_agent') {
             assertAgentKeepsDocumentMerges(content.charts, {});
+        }
+        if (input.spaceSlug === null && context.isEmbedActor) {
+            await this.recordRefusal(
+                context,
+                'document',
+                'create',
+                'agent_scope',
+                'personal_document_outside_agent_scope',
+            );
+            throw new ForbiddenError(
+                'Documents here need a Space. Save it to one of the writable spaces.',
+            );
         }
         const space =
             input.spaceSlug === null

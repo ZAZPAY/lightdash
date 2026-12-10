@@ -3,6 +3,7 @@ import {
     LIVE_INTEGRATION_CATALOG,
     ParameterError,
     POSTHOG_REGION_ORIGINS,
+    POSTHOG_TEST_QUERY,
 } from '@lightdash/common';
 import { z } from 'zod';
 import {
@@ -54,7 +55,10 @@ export const postHogConnection: LiveConnection<ApiConnectorType.POSTHOG> = {
     }),
     checkAuth: ({ type, origin, oauthTokenUrl }) => {
         if (type === 'oauth_authorization_code') {
-            if (oauthTokenUrl !== getPostHogOAuthEndpoints(origin).tokenUrl) {
+            if (
+                oauthTokenUrl &&
+                oauthTokenUrl !== getPostHogOAuthEndpoints(origin).tokenUrl
+            ) {
                 throw new ParameterError(
                     "PostHog sign-in must use the region's token endpoint",
                 );
@@ -82,4 +86,9 @@ export const postHogConnection: LiveConnection<ApiConnectorType.POSTHOG> = {
         return `PostHog project ${project}${region ? `, ${region.toUpperCase()} region` : ''}`;
     },
     summarizeTest: summarizePostHogTest,
+    testRequest: ({ projectId }) => ({
+        method: 'POST',
+        path: getPostHogQueryPath(projectId),
+        body: { query: { kind: 'HogQLQuery', query: POSTHOG_TEST_QUERY } },
+    }),
 };

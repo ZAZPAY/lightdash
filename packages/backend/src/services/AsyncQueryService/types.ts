@@ -48,6 +48,7 @@ import {
     type WarehouseTypes,
     type XlsxExportContent,
 } from '@lightdash/common';
+import type { S3ResultsFileStorageClient } from '../../clients/ResultsFileStorageClients/S3ResultsFileStorageClient';
 import type { LightdashConfig } from '../../config/parseConfig';
 import type { DbProjectParameter } from '../../database/entities/projectParameters';
 import type { ConnectionRouteWithOriginal } from '../../models/WarehouseConnectionRouter/WarehouseConnectionRouter';
@@ -58,6 +59,8 @@ import type {
 import type { ComposerRunBinding } from '../ComposerChartService/ComposerRunBinding';
 import type { DocumentQueryContext } from '../DocumentService/DocumentQueryContext';
 import type { MeteredLiveSource } from '../QuerySourceService/live/calls';
+import type { LiveSqlRun } from '../QuerySourceService/live/sqlRunner';
+import type { UserAccessControlOverrides } from '../UserAttributesService/UserAttributeUtils';
 import type { MergedChartRun } from './MergedChartRun';
 import type { QueryPollingSource } from './queryPollingSource';
 
@@ -167,12 +170,15 @@ export type ExecuteAsyncFieldValueSearchArgs = CommonAsyncQueryArgs & {
     limit?: number;
     filters?: AndFilterGroup;
     forceRefresh?: boolean;
+    savedChartUuid?: string;
 };
 
 export type ExecuteAsyncMetricQueryArgs = CommonAsyncQueryArgs & {
     /** Absent means the caller's own query, under every write gate. */
     authority?: QueryRunAuthority;
     metricQuery: MetricQuery;
+    /** SQL on a live table, which this live query answers (`compileLiveSql`). */
+    liveSql?: LiveSqlRun;
     limit?: number | null | undefined;
     dataAppPreviewToken?: string;
     customSqlProvenanceChartUuid?: UUID;
@@ -587,12 +593,20 @@ export type BoundDuckdbQueryReferences = {
     aiSignInCredentialUuid?: string;
     referenceCtes: string[];
     resultFileUris: string[];
+    resultFiles: {
+        tableName: string;
+        key: string;
+        columns: QueryHistory['columns'];
+        storageClient: S3ResultsFileStorageClient;
+    }[];
 };
 
 export type RunDuckdbQueryArgs = {
     authMethod?: QueryResultProducer['authMethod'];
     identityEnabled?: boolean | null;
     resultEntitlementFingerprint?: string | null;
+    /** Applied when its referenced results are checked, as they were run with them. */
+    accessControlOverrides: UserAccessControlOverrides;
     agentIdentity: AgentIdentityClaim | null;
     actor: QueryHistoryActor;
     /** Skip the lookup by result files and run regardless. */
