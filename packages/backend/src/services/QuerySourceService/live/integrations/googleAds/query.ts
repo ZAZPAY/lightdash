@@ -1,16 +1,16 @@
 import { ApiConnectorType, TimeFrames } from '@lightdash/common';
 import {
-    ALL_PUSHDOWN_REFUSED,
     getIsoDateInTimeZone,
+    REPORTS_PUSHDOWN,
     type LiveQuery,
 } from '../../sdk';
-import { toGoogleAdsApiError } from './api';
-import { compileGoogleAdsQuery } from './compile';
+import { readGoogleAdsFailure, toGoogleAdsApiError } from './api';
 import {
     GOOGLE_ADS_DATE_FILTERS,
     GOOGLE_ADS_METRIC_FILTERS,
     GOOGLE_ADS_STRING_FILTERS,
-} from './model';
+} from './catalog';
+import { compileGoogleAdsQuery } from './compile';
 import {
     GOOGLE_ADS_MAX_QUERY_ROWS,
     parseGoogleAdsRequest,
@@ -32,6 +32,14 @@ export const googleAdsQuery: LiveQuery<
     run: runGoogleAdsQuery,
     toError: (response, { customerId }) =>
         toGoogleAdsApiError(response, `Google Ads account ${customerId}`),
+    // segments.week runs Monday to Sunday, named by its Monday
+    weekStart: 'monday',
+    readErrorCodes: (body) => {
+        const failure = readGoogleAdsFailure(body);
+        return [failure?.status, ...(failure?.codes ?? [])].flatMap(
+            (code) => code ?? [],
+        );
+    },
     capabilities: {
         filters: {
             operators: {
@@ -56,7 +64,7 @@ export const googleAdsQuery: LiveQuery<
             ],
             timezone: 'fixed',
         },
-        pushdown: ALL_PUSHDOWN_REFUSED,
+        pushdown: REPORTS_PUSHDOWN,
     },
     limits: {
         timeoutMs: 60_000,
@@ -85,7 +93,7 @@ export const googleAdsQuery: LiveQuery<
                 capacity: 1_000,
             },
         ],
-        note: 'Daily operations count against our developer token, shared by every customer (2,880 at Explorer access).',
+        note: "Daily operations count against the Google Cloud project of this server's Google sign-in client, shared by every customer (2,880 at Explorer access).",
     },
     // GAQL ANDs one flat list of conditions, so OR and nested groups are
     // refused. Dates are a finite range in the account's own time zone, and

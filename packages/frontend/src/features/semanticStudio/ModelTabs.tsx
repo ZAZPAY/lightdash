@@ -10,6 +10,7 @@ import {
     Badge,
     Box,
     Button,
+    FileButton,
     Group,
     Kbd,
     Paper,
@@ -26,8 +27,10 @@ import {
 import {
     IconArrowBackUp,
     IconArrowForwardUp,
+    IconDownload,
     IconFileCode,
     IconLock,
+    IconUpload,
 } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 import {
@@ -37,13 +40,18 @@ import {
     useState,
     type FC,
     type ReactNode,
+    type RefObject,
 } from 'react';
 import { useSearchParams } from 'react-router';
 import MantineIcon from '../../components/common/MantineIcon';
 import useToaster from '../../hooks/toaster/useToaster';
 import useTracking from '../../providers/Tracking/useTracking';
 import { EventName } from '../../types/Events';
-import { SECTION_GAP } from '../externalConnections/liveSources/settingsLayout';
+import {
+    useLiveSourceModelFiles,
+    useUploadLiveSourceModel,
+} from '../liveSources/hooks/useLiveSourceFields';
+import { SECTION_GAP } from '../liveSources/settingsLayout';
 import {
     PIERRE_HIGHLIGHTER_OPTIONS,
     PIERRE_POOL_OPTIONS,
@@ -57,6 +65,7 @@ import {
     getChangeKind,
     changeTitle,
     findFieldBlock,
+    LIVE_SOURCE_CODE_READ_ONLY,
     VIEW_PARAM,
 } from './modelCode';
 import classes from './ModelTabs.module.css';
@@ -99,6 +108,31 @@ const saveErrorText = ({ error }: ApiError) =>
     error.name === 'ParameterError' || error.name === 'ForbiddenError'
         ? error.message
         : 'This model could not be saved. Try again in a moment.';
+
+/** Scrolls a marked line into view once the viewer, which renders after this does, has drawn it. */
+const useRevealLine = (
+    editor: RefObject<HTMLDivElement | null>,
+    line: number | null,
+    key: string,
+) => {
+    useEffect(() => {
+        if (line === null) return undefined;
+        let frame = 0;
+        let tries = 0;
+        const reveal = () => {
+            const target = editor.current
+                ?.querySelector('diffs-container')
+                ?.shadowRoot?.querySelector(`[data-line="${line}"]`);
+            if (target) target.scrollIntoView({ block: 'center' });
+            else if (tries < 60) {
+                tries += 1;
+                frame = requestAnimationFrame(reveal);
+            }
+        };
+        reveal();
+        return () => cancelAnimationFrame(frame);
+    }, [editor, line, key]);
+};
 
 /** A model's YAML as the checked-out change leaves it; your own draft's, or Published's, opens ready to edit and saves into the draft. */
 export const ModelCodeView: FC<{
@@ -204,24 +238,8 @@ export const ModelCodeView: FC<{
     // A changed file shows the draft's lines marked; a new one would be marked whole, and a field asked for is shown alone.
     const marksDraft = !editing && hasReadView && block === null;
     const editor = useRef<HTMLDivElement>(null);
-    // The viewer marks the line but does not bring it into view, and it renders after this does.
-    useEffect(() => {
-        if (line === null) return undefined;
-        let frame = 0;
-        let tries = 0;
-        const reveal = () => {
-            const target = editor.current
-                ?.querySelector('diffs-container')
-                ?.shadowRoot?.querySelector(`[data-line="${line}"]`);
-            if (target) target.scrollIntoView({ block: 'center' });
-            else if (tries < 60) {
-                tries += 1;
-                frame = requestAnimationFrame(reveal);
-            }
-        };
-        reveal();
-        return () => cancelAnimationFrame(frame);
-    }, [line, modelName]);
+    // The viewer marks the line but does not bring it into view.
+    useRevealLine(editor, line, modelName);
 
     const startEditing = (event: MouseEvent) => {
         if (!canEdit) return;
@@ -503,6 +521,166 @@ export const ModelCodeView: FC<{
                             />
                         </WorkerPoolContextProvider>
                     </Box>
+                )}
+            </Box>
+        </Box>
+    );
+};
+
+/** Saves a model file as `lightdash download` writes it. */
+const downloadYaml = (fileName: string, yaml: string) => {
+    const url = URL.createObjectURL(
+        new Blob([yaml], { type: 'application/yaml' }),
+    );
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    anchor.click();
+    URL.revokeObjectURL(url);
+};
+
+/**
+ * A live source explore's model YAML, rendered from the source's settings.
+ * It is not edited here: the source's fields change it, and a file
+ * downloaded and uploaded again replaces it, as `lightdash upload` does.
+ */
+export const LiveSourceCodeView: FC<{
+    projectUuid: string;
+    connectionUuid: string;
+    exploreName: string;
+    /** The live source's name in `lightdash download`; null when it has none yet. */
+    slug: string | null;
+    fieldName: string | null;
+    /** Whether the person manages the live source, which reading its YAML needs. */
+    canManage: boolean;
+}> = ({
+    projectUuid,
+    connectionUuid,
+    exploreName,
+    slug,
+    fieldName,
+    canManage,
+}) => {
+    const colorScheme = useComputedColorScheme('light');
+    const { data: files, error } = useLiveSourceModelFiles({
+        projectUuid,
+        connectionUuid,
+        enabled: canManage,
+    });
+    const modelFile =
+        files?.find((file) => file.exploreName === exploreName) ?? null;
+    const content = modelFile?.yaml ?? null;
+    // Clears the picked file, so picking the same file again uploads it again
+    const resetPicked = useRef<() => void>(null);
+    const upload = useUploadLiveSourceModel({
+        projectUuid,
+        connectionUuid,
+        slug: slug ?? '',
+    });
+    const block =
+        fieldName && content ? findFieldBlock(content, fieldName) : null;
+    const editor = useRef<HTMLDivElement>(null);
+    useRevealLine(editor, block?.start ?? null, exploreName);
+    const message = !canManage
+        ? 'Only people who manage this live source can read its YAML.'
+        : error
+          ? error.error.message
+          : files && content === null
+            ? 'This explore is switched off, so it has no YAML.'
+            : null;
+    return (
+        <Box className={classes.codePane}>
+            <Group className={classes.codeToolbar} wrap="nowrap" gap="xs">
+                <MantineIcon icon={IconFileCode} color="dimmed" />
+                <Text fz="sm" fw={500} truncate flex={1} miw={0}>
+                    {exploreName}.yml
+                </Text>
+                <Group gap={4} wrap="nowrap" miw={0}>
+                    <MantineIcon icon={IconLock} size={14} color="dimmed" />
+                    <Text
+                        fz="xs"
+                        c="dimmed"
+                        truncate
+                        maw={320}
+                        title={LIVE_SOURCE_CODE_READ_ONLY}
+                    >
+                        {LIVE_SOURCE_CODE_READ_ONLY}
+                    </Text>
+                </Group>
+                {modelFile ? (
+                    <Group gap={4} wrap="nowrap">
+                        <Tooltip label={`Download ${modelFile.model}.yml`}>
+                            <ActionIcon
+                                variant="subtle"
+                                color="gray"
+                                aria-label="Download YAML"
+                                onClick={() =>
+                                    downloadYaml(
+                                        `${modelFile.model}.yml`,
+                                        modelFile.yaml,
+                                    )
+                                }
+                            >
+                                <MantineIcon icon={IconDownload} />
+                            </ActionIcon>
+                        </Tooltip>
+                        {slug ? (
+                            <FileButton
+                                accept=".yml,.yaml"
+                                resetRef={resetPicked}
+                                onChange={async (picked) => {
+                                    if (!picked) return;
+                                    resetPicked.current?.();
+                                    upload.mutate({
+                                        model: modelFile.model,
+                                        yaml: await picked.text(),
+                                    });
+                                }}
+                            >
+                                {(props) => (
+                                    <Tooltip
+                                        label={`Upload YAML as ${modelFile.model}.yml`}
+                                    >
+                                        <ActionIcon
+                                            {...props}
+                                            variant="subtle"
+                                            color="gray"
+                                            aria-label="Upload YAML"
+                                            loading={upload.isLoading}
+                                        >
+                                            <MantineIcon icon={IconUpload} />
+                                        </ActionIcon>
+                                    </Tooltip>
+                                )}
+                            </FileButton>
+                        ) : null}
+                    </Group>
+                ) : null}
+            </Group>
+            <Box className={classes.codeEditor} ref={editor}>
+                {message !== null ? (
+                    <Text fz="sm" c="dimmed" p="md">
+                        {message}
+                    </Text>
+                ) : content === null ? null : (
+                    <WorkerPoolContextProvider
+                        poolOptions={PIERRE_POOL_OPTIONS}
+                        highlighterOptions={PIERRE_HIGHLIGHTER_OPTIONS}
+                    >
+                        <File
+                            file={{
+                                name: `${exploreName}.yml`,
+                                contents: content,
+                            }}
+                            selectedLines={block}
+                            options={{
+                                ...pierreThemeFor(colorScheme),
+                                overflow: 'wrap',
+                                disableFileHeader: true,
+                                unsafeCSS: block ? ISOLATE_BLOCK_CSS : '',
+                            }}
+                        />
+                    </WorkerPoolContextProvider>
                 )}
             </Box>
         </Box>

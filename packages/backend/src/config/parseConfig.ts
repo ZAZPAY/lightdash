@@ -1721,6 +1721,10 @@ export type LightdashConfig = {
     postmark: PostmarkConfig;
     rudder: RudderConfig;
     mode: LightdashMode;
+    demo: {
+        /** Projects the demo's project picker offers, in display order */
+        projectPickerProjectUuids: string[];
+    };
     mobile: HealthState['mobile'];
     mobilePushNotifications: MobilePushNotificationsConfig;
     mobileAppAssociation: MobileAppAssociationConfig;
@@ -1906,10 +1910,6 @@ export type LightdashConfig = {
         decisions: AiDecisionProviderConfig;
         analyticsProjectUuid?: string;
         analyticsDashboardUuid?: string;
-        agentMemory: {
-            /** Consolidation computes and records its operations, applying none. */
-            consolidationDryRun: boolean;
-        };
         promptInputRequestClassifier: {
             enabled: boolean;
         };
@@ -2111,6 +2111,10 @@ export type LightdashConfig = {
         garbageCollectionBatchSize: number;
     };
     warehouseClient: {
+        /** DuckLake may use a catalog file or data path on this server. */
+        allowDucklakeServerFiles: boolean;
+        /** DuckLake storage without stored keys may use this server's cloud identity. */
+        allowDucklakeAmbientCredentials: boolean;
         releaseSshTunnelOnScopeExit: boolean;
         resolveCompileCredentials: boolean;
         resolveDbtCloudPreviewCredentials: boolean;
@@ -2167,6 +2171,8 @@ export type HeadlessBrowserConfig = {
     internalLightdashHost: string;
     internalLightdashHostIgnoreHttpsErrors: boolean;
     browserEndpoint: string;
+    // Sent when connecting to the browser; carries its access token when one is set
+    connectHeaders: Record<string, string>;
     maxScreenshotRetries: number;
     retryBaseDelayMs: number;
     // How long to wait for page content (tiles/charts) to be ready before
@@ -2676,6 +2682,7 @@ type AuthDatabricksConfig = {
 
 export type AuthConfig = {
     disablePasswordAuthentication: boolean;
+    firstAdminEmail: string | undefined;
     mobileLogin: {
         enabled: boolean;
     };
@@ -3644,6 +3651,9 @@ export const parseConfig = (): LightdashConfig => {
             },
             disablePasswordAuthentication:
                 process.env.AUTH_DISABLE_PASSWORD_AUTHENTICATION === 'true',
+            firstAdminEmail:
+                process.env.AUTH_FIRST_ADMIN_EMAIL?.trim().toLowerCase() ||
+                undefined,
             enableGroupSync: process.env.AUTH_ENABLE_GROUP_SYNC === 'true',
             enableOidcLinking: process.env.AUTH_ENABLE_OIDC_LINKING === 'true',
             enableOidcToEmailLinking:
@@ -3787,6 +3797,11 @@ export const parseConfig = (): LightdashConfig => {
         },
         headway: {
             enabled: process.env.HEADWAY_ENABLED !== 'false',
+        },
+        demo: {
+            projectPickerProjectUuids: getArrayFromCommaSeparatedList(
+                'DEMO_PROJECT_PICKER_PROJECT_UUIDS',
+            ),
         },
         carto: {
             apiKey: process.env.CARTO_API_KEY?.trim() || null,
@@ -3946,6 +3961,11 @@ export const parseConfig = (): LightdashConfig => {
                 process.env.INTERNAL_LIGHTDASH_HOST_IGNORE_HTTPS_ERRORS ===
                 'true',
             browserEndpoint,
+            connectHeaders: process.env.HEADLESS_BROWSER_TOKEN
+                ? {
+                      Authorization: `Bearer ${process.env.HEADLESS_BROWSER_TOKEN}`,
+                  }
+                : {},
             maxScreenshotRetries: parseInt(
                 process.env.HEADLESS_BROWSER_MAX_SCREENSHOT_RETRIES || '5',
                 10,
@@ -4182,11 +4202,6 @@ export const parseConfig = (): LightdashConfig => {
             },
             analyticsProjectUuid: process.env.AI_ANALYTICS_PROJECT_UUID,
             analyticsDashboardUuid: process.env.AI_ANALYTICS_DASHBOARD_UUID,
-            agentMemory: {
-                consolidationDryRun:
-                    process.env.AI_AGENT_MEMORY_CONSOLIDATION_DRY_RUN ===
-                    'true',
-            },
             promptInputRequestClassifier: {
                 enabled:
                     process.env
@@ -4399,6 +4414,10 @@ export const parseConfig = (): LightdashConfig => {
                 ) ?? 100,
         },
         warehouseClient: {
+            allowDucklakeServerFiles:
+                process.env.DUCKLAKE_SERVER_FILES_ENABLED === 'true',
+            allowDucklakeAmbientCredentials:
+                process.env.DUCKLAKE_AMBIENT_CREDENTIALS_ENABLED === 'true',
             releaseSshTunnelOnScopeExit:
                 process.env.SSH_TUNNEL_SCOPED_RELEASE_ENABLED !== 'false',
             resolveCompileCredentials:

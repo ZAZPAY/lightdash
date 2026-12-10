@@ -11,23 +11,53 @@ import {
 } from '@lightdash/common';
 import { warehouseSqlBuilderFromType } from '@lightdash/warehouses';
 import { hubspotIntegration } from '.';
+import { type LiveTransport } from '../../calls';
 import { compileLiveMetricQuery } from '../../explores/build';
-import { buildLiveExplore } from '../../explores/definition';
+import {
+    assertLiveQuery,
+    buildLiveExplore,
+    type LiveExploreDefinition,
+} from '../../explores/definition';
+import { connectLiveSource } from '../../liveSource.mock';
+import {
+    runLiveLocalStepOnFetches,
+    toNarrowedRowLimitError,
+} from '../../pipeline/pipeline';
+import { getSingleLiveFetch, planLiveQuery } from '../../pipeline/plan';
+import { type LiveHttpResponse } from '../../types';
 import { HUBSPOT_MAX_ROWS } from './api';
+import {
+    isHubspotSystemProperty,
+    toHubspotOwnerLabels,
+    toHubspotPropertyColumns,
+} from './catalog';
 import { compileHubspotQuery } from './compile';
 import {
     HUBSPOT_DEAL_PROPERTIES,
     HUBSPOT_OWNER_PROPERTIES,
     HUBSPOT_OWNERS,
+    hubspotDeal,
+    hubspotSearchPage,
 } from './hubspot.fixtures';
-import {
-    HUBSPOT_EXPLORES,
-    isHubspotSystemField,
-    toHubspotOwnerLabels,
-    withHubspotPropertyFields,
-} from './model';
+import { HUBSPOT_EXPLORES } from './models';
 
 const [DEALS_EXPLORE] = HUBSPOT_EXPLORES;
+
+/** The object's explore as a Refresh that read `properties` and `owners` builds it. */
+const withHubspotPropertyFields = (
+    definition: LiveExploreDefinition,
+    properties: unknown,
+    owners?: unknown[],
+): LiveExploreDefinition => {
+    const extra = hubspotIntegration.model.extend?.({
+        properties: { [definition.name]: properties },
+        ...(owners ? { owners } : {}),
+    }).fields?.[definition.name];
+    return {
+        ...definition,
+        dimensions: [...definition.dimensions, ...(extra?.dimensions ?? [])],
+    };
+};
 
 const DEFINITION = withHubspotPropertyFields(
     DEALS_EXPLORE,
@@ -101,10 +131,53 @@ describe('HubSpot fields', () => {
             'contract_date',
             'deal_tags',
             'hs_is_closed_won',
-            // A property can't take Count's name
-            'property_count',
+            // The declared Count has its name, so the core adds a suffix
+            'count_2',
             'hs_analytics_latest_source_data_1',
         ]);
+    });
+
+    it('keeps every readable property as a column, keyed uniquely', () => {
+        const keys = toHubspotPropertyColumns(
+            {
+                results: [
+                    { name: 'id', label: 'ID', type: 'string' },
+                    { name: 'count', label: 'Count', type: 'number' },
+                    {
+                        name: 'stage',
+                        label: 'Stage',
+                        type: 'enumeration',
+                        options: [{ value: 'a', label: 'A' }],
+                    },
+                    { name: 'stage_label', label: 'Label', type: 'string' },
+                ],
+            },
+            undefined,
+            ['id', 'created_at', 'updated_at', 'total'],
+        ).map(({ key, vendorKey }) => [key, vendorKey]);
+        expect(keys).toEqual([
+            ['id_2', 'id'],
+            ['count', 'count'],
+            ['stage', 'stage'],
+            ['stage_label_2', 'stage:label'],
+            ['stage_label', 'stage_label'],
+        ]);
+    });
+
+    it('states what HubSpot says of a property: checkboxes hold several values, labels derive from their property', () => {
+        const byKey = Object.fromEntries(
+            toHubspotPropertyColumns(HUBSPOT_DEAL_PROPERTIES).map((col) => [
+                col.key,
+                col,
+            ]),
+        );
+        expect(byKey.deal_tags.multiple).toBe(true);
+        expect(byKey.hs_is_closed_won.multiple).toBeUndefined();
+        expect(byKey.dealstage_label).toMatchObject({
+            label: 'Deal Stage',
+            derived: { from: 'dealstage', as: 'label' },
+        });
+        expect(byKey.hs_analytics_latest_source_data_1.system).toBe(true);
     });
 
     it('types properties and lists option values for agents', () => {
@@ -118,21 +191,16 @@ describe('HubSpot fields', () => {
         expect(byName.closedate.type).toBe('timestamp');
         expect(byName.contract_date.type).toBe('date');
         expect(byName.hs_is_closed_won.type).toBe('boolean');
-        expect(byName.dealstage.description).toBe(
-            'The Deal Stage property in HubSpot.',
-        );
+        expect(byName.dealstage.description).toBeUndefined();
         expect(byName.dealstage.aiHint).toBe(
             "Values are HubSpot's internal option names: appointmentscheduled (Appointment Scheduled), closedwon (Closed Won).",
         );
         expect(byName.deal_tags.aiHint).toContain('semicolons');
-        expect(byName.dealname.description).toBe(
-            'The name given to this deal.',
-        );
+        expect(byName.dealname.description).toBe('The name given to this deal');
         expect(byName.dealname.aiHint).toBe(
             "Text 'contains' matches whole words or part of one word.",
         );
         expect(byName.amount.aiHint).toBeUndefined();
-        expect(byName.property_count.apiName).toBe('count');
     });
 
     it('adds a label field next to a dropdown whose labels differ from its values', () => {
@@ -155,9 +223,6 @@ describe('HubSpot fields', () => {
                 closedwon: 'Closed Won',
             },
         });
-        expect(byName.dealstage_label.description).toBe(
-            "Deal Stage as HubSpot shows it, using the option's label rather than its internal value.",
-        );
         expect(byName.dealstage_label.aiHint).toContain(
             'Filter with these labels: Appointment Scheduled, Closed Won.',
         );
@@ -177,13 +242,12 @@ describe('HubSpot fields', () => {
     });
 
     it('keeps most hs_ properties out of the default list', () => {
-        expect(isHubspotSystemField('hs_pipeline_stage:label')).toBe(false);
-        expect(isHubspotSystemField('hs_secret_thing:label')).toBe(true);
-        expect(isHubspotSystemField('hs_analytics_latest_source_data_1')).toBe(
-            true,
-        );
-        expect(isHubspotSystemField('hs_is_closed_won')).toBe(false);
-        expect(isHubspotSystemField('dealname')).toBe(false);
+        expect(isHubspotSystemProperty('hs_secret_thing')).toBe(true);
+        expect(
+            isHubspotSystemProperty('hs_analytics_latest_source_data_1'),
+        ).toBe(true);
+        expect(isHubspotSystemProperty('hs_is_closed_won')).toBe(false);
+        expect(isHubspotSystemProperty('dealname')).toBe(false);
     });
 
     it('builds one explore per object, tickets and leads included', () => {
@@ -200,9 +264,9 @@ describe('HubSpot fields', () => {
     });
 
     it('shows ticket pipeline and stage by default', () => {
-        expect(isHubspotSystemField('hs_pipeline')).toBe(false);
-        expect(isHubspotSystemField('hs_pipeline_stage')).toBe(false);
-        expect(isHubspotSystemField('hs_ticket_priority')).toBe(false);
+        expect(isHubspotSystemProperty('hs_pipeline')).toBe(false);
+        expect(isHubspotSystemProperty('hs_pipeline_stage')).toBe(false);
+        expect(isHubspotSystemProperty('hs_ticket_priority')).toBe(false);
     });
 
     it('lists every pipeline stage with its label, past the usual cap', () => {
@@ -256,7 +320,7 @@ describe('HubSpot fields', () => {
             withHubspotPropertyFields(
                 DEALS_EXPLORE,
                 HUBSPOT_OWNER_PROPERTIES,
-                toHubspotOwnerLabels(HUBSPOT_OWNERS),
+                HUBSPOT_OWNERS,
             ).dimensions.map((dimension) => [dimension.name, dimension]),
         );
         expect(byName.hubspot_owner_id).toMatchObject({
@@ -264,13 +328,11 @@ describe('HubSpot fields', () => {
             label: 'Deal owner (internal value)',
         });
         expect(byName.hubspot_owner_id.aiHint).toBe(
-            'Values are HubSpot owner IDs; the "Deal owner" field shows names.',
+            'Values are HubSpot IDs; the "Deal owner" field shows names.',
         );
         expect(byName.hubspot_owner_id_label).toMatchObject({
             apiName: 'hubspot_owner_id:label',
             label: 'Deal owner',
-            description:
-                'Deal owner as HubSpot shows it, using the name rather than the ID.',
             valueLabels: toHubspotOwnerLabels(HUBSPOT_OWNERS).owners,
         });
         expect(byName.hubspot_owner_id_label.aiHint).toContain(
@@ -297,7 +359,7 @@ describe('HubSpot fields', () => {
     });
 
     it('keeps the declared fields when the list is unreadable', () => {
-        expect(withHubspotPropertyFields(DEALS_EXPLORE, {})).toBe(
+        expect(withHubspotPropertyFields(DEALS_EXPLORE, {})).toEqual(
             DEALS_EXPLORE,
         );
     });
@@ -568,7 +630,7 @@ describe('compileHubspotQuery', () => {
         ).toThrow("HubSpot search returns one total, so Count can't be split");
     });
 
-    it('lets the shared check refuse Count by a declared field', () => {
+    it('lets the shared check pass Count split by a declared field', () => {
         const issues = getApiSourceQueryIssues(
             DEALS.apiSource!,
             query({
@@ -577,9 +639,7 @@ describe('compileHubspotQuery', () => {
             }),
             { itemsMap: getItemMap(DEALS) },
         );
-        expect(issues.map(({ code }) => code)).toContain(
-            'live_source.refused.field_combination',
-        );
+        expect(issues).toEqual([]);
     });
 
     it('lets the shared check refuse OR filters', () => {
@@ -850,5 +910,167 @@ describe('compileHubspotQuery pipeline stages', () => {
             { itemsMap: getItemMap(PIPELINES) },
         );
         expect(issues.length).toBeGreaterThan(0);
+    });
+});
+
+describe('HubSpot Count', () => {
+    const NOW = new Date('2026-11-19T12:00:00Z');
+
+    const plan = (metricQuery: MetricQuery) =>
+        planLiveQuery({
+            explore: DEALS,
+            metricQuery,
+            timezone: 'UTC',
+            now: NOW,
+        });
+
+    const deal = (id: string, dealstage: string) => {
+        const record = hubspotDeal(id);
+        return { ...record, properties: { ...record.properties, dealstage } };
+    };
+
+    const page = (body: unknown): LiveHttpResponse => ({
+        status: 200,
+        headers: {},
+        body,
+    });
+
+    /** Plans the query, runs its one fetch on HubSpot and composes the rows. */
+    const runQuery = async (metricQuery: MetricQuery, send: LiveTransport) => {
+        const source = connectLiveSource(
+            hubspotIntegration,
+            { connector: ApiConnectorType.HUBSPOT },
+            send,
+        );
+        const pipeline = plan(metricQuery);
+        const fetch = getSingleLiveFetch(pipeline);
+        // As the async query path runs it: a refusal for too many rows
+        // names the filters that narrow it
+        const result = await source
+            .run({
+                query: fetch.query.payload.query,
+                limit: fetch.query.limit!,
+            })
+            .catch((error) => {
+                throw toNarrowedRowLimitError(fetch, error);
+            });
+        return runLiveLocalStepOnFetches({
+            pipeline,
+            resultsByNodeId: { vendor: result },
+            fields: getItemMap(DEALS),
+            label: 'HubSpot',
+            maxRows: HUBSPOT_MAX_ROWS,
+        });
+    };
+
+    it('answers Count alone from the search total, in one call, however many records match', async () => {
+        const send = vi
+            .fn()
+            .mockResolvedValue(page(hubspotSearchPage([], 12_345)));
+        const countQuery = query({
+            dimensions: [],
+            metrics: [field('count')],
+            ...filtered(
+                rule('dealstage', FilterOperator.EQUALS, ['closedwon']),
+            ),
+        });
+
+        expect(plan(countQuery).local.kind).toBe('pass_through');
+        const { rows } = await runQuery(countQuery, send);
+
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(rows).toEqual([{ [field('count')]: 12_345 }]);
+    });
+
+    it('counts the records by the fields Count is split by', async () => {
+        const send = vi
+            .fn()
+            .mockResolvedValue(
+                page(
+                    hubspotSearchPage(
+                        [
+                            deal('1', 'closedwon'),
+                            deal('2', 'closedwon'),
+                            deal('3', 'closedlost'),
+                        ],
+                        3,
+                    ),
+                ),
+            );
+        const splitQuery = query({
+            dimensions: [field('dealstage')],
+            metrics: [field('count')],
+            sorts: [{ fieldId: field('count'), descending: true }],
+        });
+
+        expect(() => assertLiveQuery(DEALS, splitQuery)).not.toThrow();
+        expect(plan(splitQuery).local).toMatchObject({
+            kind: 'regroup',
+            metrics: [
+                {
+                    fieldId: field('count'),
+                    aggregate: 'count',
+                    reads: field('record_id'),
+                },
+            ],
+        });
+        const { rows } = await runQuery(splitQuery, send);
+
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send.mock.calls[0][0].body.properties).toEqual(['dealstage']);
+        expect(rows).toEqual([
+            { [field('dealstage')]: 'closedwon', [field('count')]: 2 },
+            { [field('dealstage')]: 'closedlost', [field('count')]: 1 },
+        ]);
+    });
+
+    it('refuses Count split by a field when more records match than it reads', async () => {
+        const send = vi.fn().mockImplementation(async () =>
+            page(
+                hubspotSearchPage(
+                    Array.from({ length: 200 }, (_, index) =>
+                        deal(`${index}`, 'closedwon'),
+                    ),
+                    5000,
+                    'next',
+                ),
+            ),
+        );
+
+        await expect(
+            runQuery(
+                query({
+                    dimensions: [field('dealstage')],
+                    metrics: [field('count')],
+                }),
+                send,
+            ),
+        ).rejects.toThrow(
+            'This HubSpot query has more than 1,000 rows, the most one query can read, so its result would be incomplete. Narrow the date range, add a filter or remove a dimension. Filter by Create Date, Deal Stage (internal value) or Record ID to narrow it.',
+        );
+        // The first page's total says so: no page past it is read
+        expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('plans Count alone with a metric filter as a count of records, not the search total', () => {
+        const filteredCount = query({
+            dimensions: [],
+            metrics: [field('count')],
+            filters: {
+                metrics: {
+                    id: 'metrics',
+                    and: [
+                        {
+                            id: 'over',
+                            target: { fieldId: field('count') },
+                            operator: FilterOperator.GREATER_THAN,
+                            values: [10],
+                        },
+                    ],
+                },
+            },
+        });
+
+        expect(plan(filteredCount).local.kind).toBe('regroup');
     });
 });

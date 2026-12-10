@@ -5,6 +5,7 @@ import type {
     DimensionType,
     Explore,
     ExternalConnectionAuthType,
+    FieldId,
     LiveSourceTestFact,
     MetricQuery,
     TimeFrames,
@@ -12,12 +13,22 @@ import type {
 } from '@lightdash/common';
 import type { z } from 'zod';
 import type {
+    LiveCatalog,
+    LiveCatalogColumn,
+    LiveCatalogTable,
+    LiveColumnDescriber,
+    LiveDefaultModel,
+    LiveTableDescriber,
+} from './catalog/catalog';
+import type {
     LiveCompiledRequest,
     LiveDimensionDefinition,
     LiveExploreDefinition,
     LiveMetricDefinition,
     LivePeriodFormat,
 } from './explores/definition';
+import { type LqlSemantics } from './lql/semantics';
+import { type LqlDialect } from './lql/translate';
 import type {
     LiveIntegrationKind,
     LiveIntegrationSpec,
@@ -25,9 +36,9 @@ import type {
 } from './spec/types';
 
 /**
- * One external API Lightdash queries live, in four parts read top to
- * bottom: how a source connects, what it can query, how a query runs, and
- * what the vendor's workspace adds. Write one with `defineLiveIntegration` and list it in
+ * One external API Lightdash queries live, in parts read top to bottom:
+ * how a source connects, what it offers (its catalog), how Lightdash
+ * presents that (its models), and how a query runs. Write one with `defineLiveIntegration` and list it in
  * `registry.ts`.
  *
  * Integrations hold no state. A function that takes `runtime` may call the
@@ -40,13 +51,12 @@ export type LiveIntegration<
 > = {
     connector: C;
     label: string;
-    /**
-     * How Integrations 2.0 answers it: `reports` when the API computes
-     * totals at a grain, `records` when it returns rows, `sql` when it runs a
-     * query language. Nothing reads it yet.
-     */
-    kind: LiveIntegrationKind;
     connection: LiveConnection<C>;
+    /** What a source offers and how to query it: the facts. */
+    catalog: LiveCatalogSource<C>;
+    /** How Lightdash presents the catalog as explores. */
+    models: LiveModels;
+    /** Built by `defineLiveIntegration` from `catalog` and `models`; the core reads it. */
     model: LiveModel<C>;
     query: LiveQuery<C, Request>;
     spec: LiveIntegrationSpec;
@@ -115,9 +125,9 @@ export type LiveExtraFields = {
 };
 
 /**
- * What stored metadata adds to a model: more fields for the explores the
- * code declares, and explores only the vendor has. It can't change or
- * remove anything declared.
+ * What stored metadata adds to a source, built: more fields for the
+ * explores the code declares, explores only the vendor has, and the
+ * catalog behind both. It can't change or remove anything declared.
  */
 export type LiveExtension = {
     /**
@@ -130,22 +140,121 @@ export type LiveExtension = {
      * made from it.
      */
     explores?: LiveExploreDefinition[];
+    /**
+     * What the scan adds to the catalog: the tables behind `explores`, and
+     * more columns for declared tables, by table name. A column keyed like
+     * a declared one is left out.
+     */
+    catalog?: {
+        tables?: LiveCatalogTable[];
+        columns?: Record<string, LiveCatalogColumn[]>;
+    };
+};
+
+/** What stored metadata adds to a catalog. It can't change or remove anything declared. */
+export type LiveCatalogExtension = {
+    /** The tables only the vendor has, each with its `apiName` and a `name` made from it. */
+    tables?: LiveCatalogTable[];
+    /**
+     * More columns for declared tables, by table name. A column keyed like
+     * a declared one is left out; one keyed as a declared field is named
+     * gets a numeric suffix on its field name.
+     */
+    columns?: Record<string, LiveCatalogColumn[]>;
 };
 
 /**
- * The explores a source offers. `explores` is the list the integration's
- * code declares. For an API with a schema of its own, `scan` reads what
- * the vendor's workspace has, the core stores that metadata, and `extend`
- * turns it into more fields and explores on every build, so a deploy
- * changes every source's explores without calling any API. `scan`,
- * `metadata` and `extend` come together or not at all; write a model that
- * has them with `defineLiveModel`.
+ * An integration's catalog: the tables every source has, and for an API
+ * with a schema of its own, how a Refresh reads the rest. `scan` reads what
+ * the vendor's workspace has, the core stores the parts `metadata` keeps,
+ * and `extend` turns them into more tables and columns on every build, so
+ * a deploy changes every source without calling any API. `scan`,
+ * `metadata` and `extend` come together or not at all. It never names a
+ * model or a field. Write one with `defineLiveCatalog`.
+ */
+export type LiveCatalogSource<
+    C extends ApiConnectorType = ApiConnectorType,
+    Metadata = unknown,
+> = {
+    /**
+     * How the vendor answers: `reports` when the API computes totals at a
+     * grain, `records` when it returns rows, `sql` when it runs a query
+     * language.
+     */
+    kind: LiveIntegrationKind;
+    /** The tables every source has, with their columns and rules. */
+    tables: LiveCatalogTable[];
+} & (
+    | { scan?: undefined; metadata?: undefined; extend?: undefined }
+    | {
+          /**
+           * Reads what the vendor's workspace has now, as plain JSON in
+           * the vendor's terms. The service runs it on Refresh and stores
+           * the parts `metadata` keeps.
+           */
+          scan: (args: {
+              settings: ApiSourceOf<C>;
+              runtime: LiveRuntime;
+              /** The metadata the last Refresh stored; null before the first. */
+              previous: Metadata | null;
+          }) => Promise<unknown>;
+          /**
+           * The parts of a scan the catalog reads, with their types. A
+           * Refresh stores only these, and the core checks stored metadata
+           * against it before `extend` reads it, so metadata an older
+           * version stored in another shape reads as none until the next
+           * Refresh. Only ever add optional keys to it, so what sources
+           * already stored still fits.
+           */
+          metadata: z.ZodType<Metadata>;
+          /** The tables and columns the stored metadata adds. */
+          extend: (metadata: Metadata) => LiveCatalogExtension;
+      }
+);
+
+/**
+ * An integration's models: how Lightdash presents its catalog as explores.
+ * They read only the catalog, never the vendor's metadata, so every model
+ * names a table and every field a column.
+ */
+export type LiveModels = {
+    /**
+     * The models every source has, each with its fixed name and the
+     * catalog table it reads. The first one's field edits are stored under
+     * bare field names. Empty for an integration whose tables all come
+     * from a scan.
+     */
+    declared: readonly LiveDefaultModel[];
+    /**
+     * What the integration says of the model of a table a scan found,
+     * over the table's default model (`toLiveDefaultModel`).
+     */
+    describeTable?: LiveTableDescriber;
+    /**
+     * What it says of the field of a column a scan found, over the
+     * column's default field (`toLiveDefaultFields`): a scanned table's
+     * columns, and the ones a scan adds to a declared table.
+     */
+    describeColumn?: LiveColumnDescriber;
+};
+
+/**
+ * An integration's catalog and models, built for the core: the declared
+ * catalog and the explores of the declared models, and for an integration
+ * that scans, `extend`, which builds what stored metadata adds.
+ * `defineLiveIntegration` builds it; nothing writes one by hand.
  */
 export type LiveModel<C extends ApiConnectorType = ApiConnectorType> = {
     /**
-     * The explores every source has, each with its fixed name. The first
-     * one's field edits are stored under bare field names. Empty for an
-     * integration whose explores all come from `extend`.
+     * The tables every source has, with their columns and rules. The
+     * planner and live query SQL read it; `explores` are built over it.
+     */
+    catalog: LiveCatalog;
+    /**
+     * The explores every source has, each with its fixed name and the
+     * catalog table it reads. The first one's field edits are stored under
+     * bare field names. Empty for an integration whose explores all come
+     * from `extend`.
      */
     explores: readonly LiveExploreDefinition[];
 } & (
@@ -172,8 +281,9 @@ export type LiveModel<C extends ApiConnectorType = ApiConnectorType> = {
            */
           metadata: z.ZodType<unknown>;
           /**
-           * What the stored metadata adds to `explores`. The core calls it
-           * on every build.
+           * What the stored metadata adds, built: the catalog's extension,
+           * and the explores and fields the models give over it. The core
+           * calls it on every build.
            */
           extend: (metadata: unknown) => LiveExtension;
       }
@@ -192,8 +302,21 @@ export type LiveQuery<
     request: z.ZodType<Request> | ((query: string) => Request);
     compile: (args: LiveCompileArgs) => LiveCompiledRequest;
     run: (args: LiveRunArgs<C, Request>) => Promise<LiveRunResult>;
-    /** Turns a response outside 2xx into an error that says what to change. */
-    toError: (response: LiveHttpResponse, settings: ApiSourceOf<C>) => Error;
+    /**
+     * Turns a response outside 2xx into an error that says what to change.
+     * `reader` says who reads it: a query's error reaches anyone who can
+     * query the source, so it leaves out what only its admins should see.
+     */
+    toError: (
+        response: LiveHttpResponse,
+        settings: ApiSourceOf<C>,
+        reader?: LiveErrorReader,
+    ) => Error;
+    /**
+     * The vendor's error codes in a failed response, for server logs. Codes
+     * only: messages can echo filter values.
+     */
+    readErrorCodes?: (body: unknown) => string[];
     capabilities: LiveCapabilities;
     limits: LiveLimits;
     /** A source's own limits, when its settings set them; omitted, every source gets `limits`. */
@@ -205,6 +328,45 @@ export type LiveQuery<
     periodFormats?: Partial<Record<TimeFrames, LivePeriodFormat>>;
     /** Defaults to DuckDB, which only runs the compiled explore's SQL shape. */
     warehouseSqlBuilder?: WarehouseSqlBuilder;
+    /**
+     * On a Records source, a column the vendor counts records in, such as a
+     * search's total: a metric reading it is COUNT over the `reads` column.
+     * Queried alone, with no dimensions and every filter the vendor's, the
+     * vendor answers it in one call; otherwise the local step counts the
+     * records.
+     */
+    recordCount?: { column: string; reads: string };
+    /**
+     * Set when the vendor's own language groups and totals records, such as
+     * SOQL. A query whose every field it computes runs as one request.
+     * Otherwise the local step computes the rest: metrics of metrics from
+     * the totals the vendor returns, any other field from the records it
+     * lists (`listsRecords`), one row each, refused past `limits.maxRows`.
+     */
+    totalsRecords?: {
+        /** Whether the vendor's request computes a field stored YAML composes. */
+        expresses: (explore: Explore, fieldId: FieldId) => boolean;
+        /** The record field a total reads, by API name: Amount for SUM(Amount). */
+        reads: (apiName: string) => string | undefined;
+    };
+    /**
+     * The vendor's SQL dialect, for an integration whose query language is
+     * SQL: stored YAML's composed fields translate from LQL into it where
+     * the translation means the same, and run in the vendor query.
+     */
+    lql?: LqlDialect;
+    /**
+     * What the vendor's query language means by the operators engines
+     * disagree on, for an integration whose language is SQL; checked by the
+     * grid in `lql/semantics.test.ts` against what the local step means.
+     */
+    semantics?: LqlSemantics;
+    /**
+     * The first day of the weeks in the integration's own week columns, when
+     * the vendor fixes it; unset when the vendor's settings decide. SQL's
+     * `DATE_TRUNC('week', ...)` reads those columns only on Monday weeks.
+     */
+    weekStart?: 'monday' | 'sunday';
 };
 
 /**
@@ -234,6 +396,18 @@ export type LiveCompileArgs = {
     metricQuery: MetricQuery;
     timezone: string;
     now: Date;
+    /**
+     * The local step combines the fetch's rows, so it needs every matching
+     * row: past the cap it is refused, as early as the API can tell,
+     * instead of read up to the cap and refused then.
+     */
+    readsEveryRow?: boolean;
+    /**
+     * Set only on a vendor that totals records itself (`totalsRecords`):
+     * list the records instead, one row each, each metric's column the
+     * record field it totals, for the local step to total.
+     */
+    listsRecords?: boolean;
 };
 
 export type LiveRunArgs<C extends ApiConnectorType, Request> = {
@@ -291,6 +465,9 @@ export type LiveTestSummary = {
     facts: LiveSourceTestFact[];
 };
 
+/** Who reads an error: `admin` manages the source, `viewer` only queries it. */
+export type LiveErrorReader = 'admin' | 'viewer';
+
 export type LiveHttpResponse = {
     status: number;
     /** Header names in lowercase. */
@@ -302,6 +479,7 @@ export type LiveHttpResponse = {
 export type LiveConnectionCheck = {
     type: ExternalConnectionAuthType;
     origin: string;
+    /** Absent until someone signs in, as on a source created from a file. */
     oauthTokenUrl?: string | null;
 };
 

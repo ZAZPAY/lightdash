@@ -216,10 +216,6 @@ export class ClickhouseSqlBuilder extends WarehouseBaseSqlBuilder {
         return SupportedDbtAdapter.CLICKHOUSE;
     }
 
-    getEscapeStringQuoteChar(): string {
-        return "'";
-    }
-
     getMetricSql(sql: string, metric: Metric): string {
         switch (metric.type) {
             case MetricType.PERCENTILE:
@@ -242,9 +238,6 @@ export class ClickhouseSqlBuilder extends WarehouseBaseSqlBuilder {
                 .replaceAll("'", "''")
                 // Escape backslashes
                 .replaceAll('\\', '\\\\')
-                // Remove SQL comments
-                .replace(/--.*$/gm, '')
-                .replace(/\/\*[\s\S]*?\*\//g, '')
                 // Remove null bytes
                 .replaceAll('\0', '')
         );
@@ -296,6 +289,42 @@ export const getMaxOpenConnections = (maxOpenConnections?: number): number =>
         ? Math.max(maxOpenConnections as number, DEFAULT_MAX_OPEN_CONNECTIONS)
         : DEFAULT_MAX_OPEN_CONNECTIONS;
 
+export const getClickhouseUrl = ({
+    host,
+    port,
+    secure,
+}: Pick<CreateClickhouseCredentials, 'host' | 'port' | 'secure'>): string => {
+    const portNumber = Number(port);
+    if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
+        throw new WarehouseConnectionError(
+            'ClickHouse port must be a whole number from 1 to 65535.',
+        );
+    }
+    const invalidHostError = new WarehouseConnectionError(
+        'ClickHouse host must be only a host name or IP address, with no protocol, port, path or query.',
+    );
+    if (typeof host !== 'string') {
+        throw invalidHostError;
+    }
+    let url: URL;
+    try {
+        url = new URL(`${secure ? 'https' : 'http'}://${host}:${portNumber}`);
+    } catch {
+        throw invalidHostError;
+    }
+    if (
+        url.hostname !== host.toLowerCase() ||
+        url.username ||
+        url.password ||
+        url.pathname !== '/' ||
+        url.search ||
+        url.hash
+    ) {
+        throw invalidHostError;
+    }
+    return url.origin;
+};
+
 export type ClickhouseWarehouseClientOptions = {
     agentSession?: boolean;
     agentJobControls?: boolean;
@@ -316,11 +345,8 @@ export class ClickhouseWarehouseClient extends WarehouseBaseClient<CreateClickho
             options,
         );
 
-        const protocol = credentials.secure ? 'https' : 'http';
-        const url = `${protocol}://${credentials.host}:${credentials.port}`;
-
         this.client = createClient({
-            url,
+            url: getClickhouseUrl(credentials),
             // Sent as User-Agent prefix: lightdash/<version> clickhouse-js/<version> (...)
             application: `lightdash/${LIGHTDASH_VERSION}`,
             username: credentials.user,

@@ -10,22 +10,23 @@ import {
     ATTIO_PAGE_SIZE,
     toAttioError,
 } from './api';
-import { compileAttioQuery } from './compile';
 import {
     ATTIO_BOOLEAN_FILTERS,
     ATTIO_DATE_FILTERS,
     ATTIO_NUMBER_FILTERS,
     ATTIO_TEXT_FILTERS,
-} from './model';
+} from './catalog';
+import { compileAttioQuery } from './compile';
 import { attioRequestSchema, runAttioQuery, type AttioRequest } from './run';
 
 export const attioQuery: LiveQuery<ApiConnectorType.ATTIO, AttioRequest> = {
     request: attioRequestSchema,
-    compile: ({ explore, metricQuery, now }) =>
+    compile: ({ explore, metricQuery, now, readsEveryRow }) =>
         compileAttioQuery({
             explore,
             metricQuery,
             today: getIsoDateInTimeZone(now, 'UTC'),
+            readsEveryRow,
         }),
     run: runAttioQuery,
     toError: (response) => toAttioError(response),

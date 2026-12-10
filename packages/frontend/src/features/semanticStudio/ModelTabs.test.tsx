@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { type PropsWithChildren } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '../../testing/testUtils';
-import { ModelCodeView } from './ModelTabs';
+import { LIVE_SOURCE_CODE_READ_ONLY } from './modelCode';
+import { LiveSourceCodeView, ModelCodeView } from './ModelTabs';
 import { draftModel, draftOf, workspaceOf } from './studioCheckout.mock';
 import {
     StudioCheckoutProvider,
@@ -268,5 +269,127 @@ describe('ModelCodeView', () => {
         expect(
             screen.getByText(/This model changed while you were editing/),
         ).toBeInTheDocument();
+    });
+});
+
+describe('LiveSourceCodeView', () => {
+    const LIVE = '/ee/projects/project/live-sources/conn/models';
+    const YAML =
+        'type: model\nname: google_analytics_report\nlive_source: google_analytics\n';
+    const liveCodeOf = (exploreName: string, canManage = true) => (
+        <QueryClientProvider client={client}>
+            <LiveSourceCodeView
+                projectUuid="project"
+                connectionUuid="conn"
+                exploreName={exploreName}
+                slug="google_analytics"
+                fieldName={null}
+                canManage={canManage}
+            />
+        </QueryClientProvider>
+    );
+
+    beforeEach(() => {
+        client = new QueryClient();
+        api.mockReset();
+        api.mockImplementation(({ url }) =>
+            Promise.resolve(
+                url === LIVE
+                    ? [
+                          {
+                              model: 'report',
+                              exploreName: 'google_analytics_report',
+                              yaml: YAML,
+                          },
+                      ]
+                    : null,
+            ),
+        );
+    });
+
+    it("shows the explore's YAML to read, with no way to edit it", async () => {
+        renderWithProviders(liveCodeOf('google_analytics_report'));
+
+        expect((await screen.findByTestId('code')).textContent).toBe(YAML);
+        expect(screen.getByText(LIVE_SOURCE_CODE_READ_ONLY)).toBeVisible();
+        expect(
+            screen.queryByRole('button', { name: /edit|save/i }),
+        ).not.toBeInTheDocument();
+        await userEvent.click(screen.getByTestId('code'));
+        expect(screen.queryByTestId('editor')).not.toBeInTheDocument();
+    });
+
+    it('uploads a YAML file through the same route as lightdash upload', async () => {
+        const UPLOAD =
+            '/projects/project/code/liveSources/google_analytics/models/report';
+        api.mockImplementation(({ url }) =>
+            Promise.resolve(
+                url === UPLOAD
+                    ? { action: 'update', warnings: [] }
+                    : [
+                          {
+                              model: 'report',
+                              exploreName: 'google_analytics_report',
+                              yaml: YAML,
+                          },
+                      ],
+            ),
+        );
+        renderWithProviders(liveCodeOf('google_analytics_report'));
+        await screen.findByTestId('code');
+        const edited = `${YAML}description: Sessions\n`;
+
+        await userEvent.upload(
+            document.querySelector<HTMLInputElement>('input[type="file"]')!,
+            new File([edited], 'anything.yml', { type: 'application/yaml' }),
+        );
+
+        await waitFor(() =>
+            expect(api).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    url: UPLOAD,
+                    method: 'POST',
+                    body: JSON.stringify({ yaml: edited }),
+                }),
+            ),
+        );
+        expect(
+            screen.getByRole('button', { name: 'Download YAML' }),
+        ).toBeVisible();
+
+        // Picking the same file again, after editing it, uploads it again
+        await userEvent.upload(
+            document.querySelector<HTMLInputElement>('input[type="file"]')!,
+            new File([edited], 'anything.yml', { type: 'application/yaml' }),
+        );
+        await waitFor(() =>
+            expect(
+                api.mock.calls.filter(([{ url }]) => url === UPLOAD),
+            ).toHaveLength(2),
+        );
+    });
+
+    it('says an explore that is switched off has no YAML', async () => {
+        renderWithProviders(liveCodeOf('google_analytics_other'));
+
+        expect(
+            await screen.findByText(
+                'This explore is switched off, so it has no YAML.',
+            ),
+        ).toBeVisible();
+    });
+
+    it("doesn't read the YAML for someone who can't manage the source", () => {
+        renderWithProviders(liveCodeOf('google_analytics_report', false));
+
+        expect(
+            screen.getByText(
+                'Only people who manage this live source can read its YAML.',
+            ),
+        ).toBeVisible();
+        expect(api).not.toHaveBeenCalled();
+        expect(
+            screen.queryByRole('button', { name: /upload|download/i }),
+        ).not.toBeInTheDocument();
     });
 });

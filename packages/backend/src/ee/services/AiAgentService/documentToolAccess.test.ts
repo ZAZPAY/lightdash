@@ -168,7 +168,6 @@ describe('Document runtime access', () => {
                     ai: { copilot: {} },
                 },
                 aiOrganizationSettingsService: {
-                    isAiAgentMemoryEnabled: vi.fn().mockResolvedValue(false),
                     isAiAgentReviewsEnabled: vi.fn().mockResolvedValue(false),
                 },
                 orgAiCopilotConfigResolver: {
@@ -201,7 +200,7 @@ describe('Document runtime access', () => {
                 projectService: {
                     getAiFilterTimezone: vi.fn().mockResolvedValue(null),
                 },
-                externalConnectionService: {
+                liveSourceService: {
                     listLiveSourcesForExplores: vi.fn().mockResolvedValue([]),
                 },
                 aiWritebackService: {

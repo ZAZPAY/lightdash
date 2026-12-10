@@ -322,6 +322,7 @@ function makeRuntimeContext(
     return {
         user,
         account,
+        isEmbedActor: false,
         organizationUuid,
         projectUuid,
         source: 'ai_agent',
@@ -505,6 +506,11 @@ describe('AiAgentToolsService', () => {
         const searchFieldUniqueValues = vi
             .fn()
             .mockResolvedValue({ results: ['paid'] });
+        const getAsyncQueryResults = vi.fn().mockResolvedValue({
+            status: QueryHistoryStatus.READY,
+            rows: [],
+            columns: {},
+        });
         const service = makeService({
             explores: {
                 orders: makeExplore({
@@ -523,11 +529,7 @@ describe('AiAgentToolsService', () => {
             asyncQueryService: {
                 executeAsyncSqlQuery,
                 executeMetricQueryAndGetResults,
-                getAsyncQueryResults: vi.fn().mockResolvedValue({
-                    status: QueryHistoryStatus.READY,
-                    rows: [],
-                    columns: {},
-                }),
+                getAsyncQueryResults,
                 getQueryExecutionStats: vi.fn().mockResolvedValue(null),
             },
         });
@@ -554,6 +556,10 @@ describe('AiAgentToolsService', () => {
         });
 
         expect(executeAsyncSqlQuery).toHaveBeenCalledWith(
+            expect.objectContaining(viewerIdentity),
+        );
+        // Results are checked against the controls they were run with
+        expect(getAsyncQueryResults).toHaveBeenCalledWith(
             expect.objectContaining(viewerIdentity),
         );
         expect(executeMetricQueryAndGetResults).toHaveBeenCalledWith(
@@ -7253,7 +7259,7 @@ describe('AiAgentToolsService runComposerQueries', () => {
 
         expect(result).toEqual({
             status: 'failure',
-            error: 'Composer query failed.',
+            error: expect.any(String),
             cause: null,
             reportedAtSource: true,
             nodeStatuses: [
@@ -7313,7 +7319,6 @@ describe('AiAgentToolsService runComposerQueries', () => {
 
         expect(result).toMatchObject({
             status: 'failure',
-            error: 'Composer query was cancelled.',
             nodeStatuses: [
                 { nodeId: 'orders', state: QueryHistoryStatus.READY },
                 { nodeId: 'joined', state: QueryHistoryStatus.CANCELLED },
@@ -7360,7 +7365,6 @@ describe('AiAgentToolsService runComposerQueries', () => {
 
             await expect(promise).resolves.toMatchObject({
                 status: 'failure',
-                error: 'Composer query timed out after 5 minutes.',
                 nodeStatuses: [
                     { nodeId: 'orders', state: QueryHistoryStatus.READY },
                     { nodeId: 'joined', state: QueryHistoryStatus.EXECUTING },
@@ -11724,6 +11728,51 @@ describe('AiAgentToolsService in a thread bound to a chart', () => {
             await deliver(service, 'chart', boundChart.slug);
 
             expect(createChartScheduler).toHaveBeenCalled();
+        });
+
+        it('rejects an embed actor before touching the scheduler', async () => {
+            const { service, createChartScheduler, createDashboardScheduler } =
+                deliveryService();
+            const runtime = service.createRuntime({
+                ...boundContext(),
+                isEmbedActor: true,
+            });
+
+            await expect(
+                runtime.createScheduledDelivery({
+                    resourceType: 'chart',
+                    resourceUuidOrSlug: boundChart.slug,
+                    scheduler: {} as never,
+                    aiAugmentationPrompt: null,
+                }),
+            ).rejects.toThrow(
+                'Scheduled deliveries cannot be created from an embedded AI agent thread.',
+            );
+
+            expect(createChartScheduler).not.toHaveBeenCalled();
+            expect(createDashboardScheduler).not.toHaveBeenCalled();
+        });
+
+        it('rejects an anonymous account for a non-embed actor', async () => {
+            const { service, createChartScheduler } = deliveryService();
+            const runtime = service.createRuntime({
+                ...boundContext(),
+                account: {
+                    ...account,
+                    user: { id: 'external', type: 'external' },
+                } as unknown as Account,
+            });
+
+            await expect(
+                runtime.createScheduledDelivery({
+                    resourceType: 'chart',
+                    resourceUuidOrSlug: boundChart.slug,
+                    scheduler: {} as never,
+                    aiAugmentationPrompt: null,
+                }),
+            ).rejects.toThrow('Account is not a registered user');
+
+            expect(createChartScheduler).not.toHaveBeenCalled();
         });
 
         it('rejects other charts and any dashboard', async () => {

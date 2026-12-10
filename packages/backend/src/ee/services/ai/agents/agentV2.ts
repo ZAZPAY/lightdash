@@ -144,7 +144,7 @@ import { getLoadAgentTools } from '../tools/loadAgentTools';
 import { getLoadMcpTools } from '../tools/loadMcpTools';
 import { getLoadProjectContext } from '../tools/loadProjectContext';
 import { getLoadedSkillKeys, getLoadSkill } from '../tools/loadSkill';
-import { getProjectContextSearchEntries } from '../tools/memoryProjectContext';
+import { getNavigateTo, getReadPage } from '../tools/pageTools';
 import { getRead } from '../tools/read';
 import { getReadAttachments } from '../tools/readAttachments';
 import { getReadContent } from '../tools/readContent';
@@ -200,7 +200,6 @@ import {
     generatedResponseTransform,
     syntheticTextTransform,
 } from '../utils/GeneratedResponseBlocks';
-import { renderMemoryBlock } from '../utils/memoryBlock';
 import { getAiAccessRefusalFromToolFinish } from '../utils/slackAiAccessRefusals';
 import type { SlackTableQueryResults } from '../utils/slackTableBlocks';
 import { toolErrorOutput } from '../utils/toolErrorHandler';
@@ -1557,6 +1556,9 @@ export const buildPrepareStep = ({
     agentContext?: AgentContext;
 }) => {
     const forcedFirstStep = buildForcedFirstStep(args, tools);
+    // Set per step, not per turn: the SDK merges turn options into every step,
+    // and a step on the fast model may reject the main model's options.
+    const stepOptions = { providerOptions: args.providerOptions };
     const retryMarkersPersisted = new Set<string>();
     const checkedErrors = new Map<string, string | null>();
     const retryMarkerScope =
@@ -1741,12 +1743,13 @@ export const buildPrepareStep = ({
             activeTools === undefined &&
             stepBudgetOverride === undefined
         ) {
-            return forced;
+            return { ...stepOptions, ...forced };
         }
 
         const stepActiveTools = stepBudgetOverride?.activeTools ?? activeTools;
 
         return {
+            ...stepOptions,
             ...forced,
             ...(stepActiveTools !== undefined
                 ? { activeTools: stepActiveTools }
@@ -2013,6 +2016,14 @@ export const getAgentTools = (
         updateUserName: () =>
             getUpdateUserName({ updateUserName: dependencies.updateUserName }),
         askUser: () => getAskUser(),
+        readPage: () =>
+            getReadPage({
+                takePageToolResult: dependencies.takePageToolResult,
+            }),
+        navigateTo: () =>
+            getNavigateTo({
+                takePageToolResult: dependencies.takePageToolResult,
+            }),
         readContent: () =>
             getReadContent({
                 readContent: dependencies.readContent,
@@ -2406,25 +2417,7 @@ export const getAgentTools = (
         },
         loadProjectContext: () =>
             getLoadProjectContext({
-                getDocument: async () => {
-                    const [projectContext, memories] = await Promise.all([
-                        args.projectContextEnabled
-                            ? dependencies.getProjectContextDocument()
-                            : Promise.resolve([]),
-                        args.aiAgentMemoryEnabled
-                            ? dependencies.getAiAgentMemoryContextEntries()
-                            : Promise.resolve([]),
-                    ]);
-                    return getProjectContextSearchEntries({
-                        projectContext,
-                        memories,
-                        memoryEnabled: args.aiAgentMemoryEnabled,
-                    });
-                },
-                includeMemories: args.aiAgentMemoryEnabled,
-                onEntriesLoaded: args.aiAgentMemoryEnabled
-                    ? dependencies.incrementAiAgentMemoryPulls
-                    : undefined,
+                getDocument: dependencies.getProjectContextDocument,
             }),
         loadMcpTools: () => getLoadMcpTools(mcpToolNames),
         loadAgentTools: () => getLoadAgentTools(),
@@ -2599,18 +2592,15 @@ export const buildAgentMessages = ({
     systemPrompt,
     compactionSummary,
     messageHistory,
-    memoryBlock,
 }: {
     systemPrompt: ModelMessage;
     compactionSummary: string | null;
     messageHistory: ModelMessage[];
-    memoryBlock: string | null;
 }): ModelMessage[] => [
     systemPrompt,
     ...(compactionSummary
         ? [Compaction.createSummaryMessage(compactionSummary)]
         : []),
-    ...(memoryBlock ? [{ role: 'user' as const, content: memoryBlock }] : []),
     ...messageHistory,
 ];
 
@@ -2618,12 +2608,10 @@ export const scopeAgentConversation = ({
     execution,
     messageHistory,
     compactionSummary,
-    memoryBlock,
 }: {
     execution: AiAgentArgs['execution'];
     messageHistory: ModelMessage[];
     compactionSummary: string | null;
-    memoryBlock: string | null;
 }) =>
     execution.mode === 'deep_research' && execution.research?.role === 'worker'
         ? {
@@ -2635,9 +2623,8 @@ export const scopeAgentConversation = ({
                   },
               ],
               compactionSummary: null,
-              memoryBlock: null,
           }
-        : { messageHistory, compactionSummary, memoryBlock };
+        : { messageHistory, compactionSummary };
 
 export const getDeepResearchBudgetInstruction = (
     budget: AiDeepResearchBudget,
@@ -2689,7 +2676,6 @@ export const getAgentMessages = (
     mcpToolSetup: AgentMcpToolSetup,
     tools: ToolSet,
     verifiedFieldUsage: Map<string, number>,
-    memoryBlock: string | null,
     customChartTypeLibrary: CustomChartTypeLibrary,
     preparedSeed?: string,
     projectContextPreloaded = false,
@@ -2702,7 +2688,6 @@ export const getAgentMessages = (
         execution: args.execution,
         messageHistory: args.messageHistory,
         compactionSummary: args.compactionSummary,
-        memoryBlock,
     });
     const isDeepResearchWorker =
         args.execution.mode === 'deep_research' &&
@@ -2810,7 +2795,6 @@ export const getAgentMessages = (
         systemPrompt,
         compactionSummary: scopedConversation.compactionSummary,
         messageHistory,
-        memoryBlock: scopedConversation.memoryBlock,
     });
 
     logger('Agent Messages', `Retrieved ${messages.length} messages.`);
@@ -2845,16 +2829,6 @@ export const getAgentMessages = (
         }
     }
     return messages;
-};
-
-const getMemoryBlock = async (
-    args: AiAgentArgs,
-    dependencies: AiAgentDependencies,
-): Promise<string | null> => {
-    if (!args.aiAgentMemoryEnabled) return null;
-    return renderMemoryBlock(
-        await dependencies.getAiAgentMemoryContextEntries(),
-    );
 };
 
 export const getFastDataAnswerPreparedContext = (
@@ -2901,14 +2875,12 @@ const prepareAgentTurn = async ({
 }) => {
     const [
         availableExplores,
-        memoryBlock,
         projectParameterDefinitions,
         queryTimezone,
         customChartTypeLibrary,
         verifiedFieldUsage,
     ] = await Promise.all([
         dependencies.listExplores(),
-        getMemoryBlock(args, dependencies),
         dependencies.getProjectParameterDefinitions(),
         dependencies.getQueryTimezone(),
         dependencies.listCustomChartTypes(),
@@ -3058,7 +3030,6 @@ const prepareAgentTurn = async ({
         mcpToolSetup,
         tools,
         verifiedFieldUsage,
-        memoryBlock,
         customChartTypeLibrary,
         preparedContext?.turnIntent === 'reference_answer' ||
             preparedContext?.turnIntent === 'repository_change'
@@ -3221,7 +3192,6 @@ const runGenerateAgentResponse = async ({
                     ) !== null,
             ],
             abortSignal,
-            providerOptions: args.providerOptions,
             experimental_repairToolCall: repairToolCall,
             model: args.model,
             tools,
@@ -3684,7 +3654,6 @@ const runStreamAgentResponse = async ({
                         args.turnCard,
                     ) !== null,
             ],
-            providerOptions: args.providerOptions,
             experimental_repairToolCall: repairToolCall,
             model: args.model,
             tools,

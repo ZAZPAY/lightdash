@@ -1,3 +1,750 @@
+## [3.552.3](https://github.com/lightdash/lightdash/compare/3.552.2...3.552.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **api:** keep submitted values out of validation error responses ([#34434](https://github.com/lightdash/lightdash/issues/34434)) ([d7fac82](https://github.com/lightdash/lightdash/commit/d7fac82e8b2a381a4dd7059197f760a2d70fb3fb))
+* **live-sources:** cap vendor error text in every integration ([#34435](https://github.com/lightdash/lightdash/issues/34435)) ([cabb7b3](https://github.com/lightdash/lightdash/commit/cabb7b3f54ea70127972297e2dcbb52964fa7f12))
+* **live-sources:** cap vendor labels and descriptions from a scan ([#34436](https://github.com/lightdash/lightdash/issues/34436)) ([2f6b0a8](https://github.com/lightdash/lightdash/commit/2f6b0a89e22e3672ffcaf2c65b475037ed531768))
+* **live-sources:** stop a cancelled query's vendor calls ([#34437](https://github.com/lightdash/lightdash/issues/34437)) ([6390ef4](https://github.com/lightdash/lightdash/commit/6390ef449e7cea45c75c6723e935894305b6e914))
+
+## [3.552.2](https://github.com/lightdash/lightdash/compare/3.552.1...3.552.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **backend:** headless browser render logging ([#34432](https://github.com/lightdash/lightdash/issues/34432)) ([16fdfad](https://github.com/lightdash/lightdash/commit/16fdfadf5f4ec82cd4c8185e704b737b02474e93))
+
+## [3.552.1](https://github.com/lightdash/lightdash/compare/3.552.0...3.552.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **backend:** headless browser request logging ([#34431](https://github.com/lightdash/lightdash/issues/34431)) ([bb4a5e8](https://github.com/lightdash/lightdash/commit/bb4a5e85292a2e95d42bc791a62f9a9bb2782f43))
+
+# [3.552.0](https://github.com/lightdash/lightdash/compare/3.551.2...3.552.0) (2026-12-08)
+
+
+### Features
+
+* **backend:** log how each request authenticated ([#34427](https://github.com/lightdash/lightdash/issues/34427)) ([666d920](https://github.com/lightdash/lightdash/commit/666d92040c673691f93081fb06dd8cedb0e9868a))
+
+## [3.551.2](https://github.com/lightdash/lightdash/compare/3.551.1...3.551.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **auth:** reject password reset requests without an email ([#34426](https://github.com/lightdash/lightdash/issues/34426)) ([41f1f8c](https://github.com/lightdash/lightdash/commit/41f1f8c0a4beb03fa084487892b1746384aa81e4))
+
+## [3.551.1](https://github.com/lightdash/lightdash/compare/3.551.0...3.551.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **connections:** check every decoded form of an upstream path against the allowlist ([#34417](https://github.com/lightdash/lightdash/issues/34417)) ([c46e074](https://github.com/lightdash/lightdash/commit/c46e0746fdd49db0263d8b97dee038b75aa26176))
+* **connections:** keep connection credentials out of error reports ([#34419](https://github.com/lightdash/lightdash/issues/34419)) ([560206b](https://github.com/lightdash/lightdash/commit/560206b694398b72b9c36709cbe2c2c752fb264d))
+* **connections:** rate limit AI connection config proposals per user ([#34420](https://github.com/lightdash/lightdash/issues/34420)) ([5c2e2a3](https://github.com/lightdash/lightdash/commit/5c2e2a37f2c69ef64f09b184fa2a982ef1a25156))
+* **connections:** redact stored and minted credentials echoed in upstream responses ([#34418](https://github.com/lightdash/lightdash/issues/34418)) ([ce721a3](https://github.com/lightdash/lightdash/commit/ce721a38355415038f873b0c7a7f7382373911b4))
+* **live-sources:** check a live source's stored access rule on every explore query ([#34421](https://github.com/lightdash/lightdash/issues/34421)) ([92def9f](https://github.com/lightdash/lightdash/commit/92def9f08d05847c4007a93bb46e00f275ce3457))
+* **live-sources:** follow renamed columns in the LQL non-additive SUM check ([#34422](https://github.com/lightdash/lightdash/issues/34422)) ([ae3086c](https://github.com/lightdash/lightdash/commit/ae3086c5d49a1d4d2d661f2e27d495d46a6a6867))
+
+# [3.551.0](https://github.com/lightdash/lightdash/compare/3.550.10...3.551.0) (2026-12-08)
+
+
+### Features
+
+* **backend:** require a headless browser token to render ([#34406](https://github.com/lightdash/lightdash/issues/34406)) ([14d4e30](https://github.com/lightdash/lightdash/commit/14d4e30af4f697b0ccd5772a15dd38fcb661119a))
+
+## [3.550.10](https://github.com/lightdash/lightdash/compare/3.550.9...3.550.10) (2026-12-08)
+
+
+### Bug Fixes
+
+* **embed:** limit embed actor operations ([#34407](https://github.com/lightdash/lightdash/issues/34407)) ([ef42303](https://github.com/lightdash/lightdash/commit/ef4230344af8bc78759790723addfb83d7a95864))
+
+## [3.550.9](https://github.com/lightdash/lightdash/compare/3.550.8...3.550.9) (2026-12-08)
+
+
+### Bug Fixes
+
+* **frontend:** stop project request loop after session expiry ([#34408](https://github.com/lightdash/lightdash/issues/34408)) ([714c41c](https://github.com/lightdash/lightdash/commit/714c41c1fd331eae30abb51a872d08f37d940a93))
+
+## [3.550.8](https://github.com/lightdash/lightdash/compare/3.550.7...3.550.8) (2026-12-08)
+
+
+### Bug Fixes
+
+* **analytics:** spread nightly content sync and skip unchanged items ([#34404](https://github.com/lightdash/lightdash/issues/34404)) ([61c2739](https://github.com/lightdash/lightdash/commit/61c2739e2b6d4ba661c8c7e4a0d09cd5930fe993))
+
+## [3.550.7](https://github.com/lightdash/lightdash/compare/3.550.6...3.550.7) (2026-12-08)
+
+
+### Bug Fixes
+
+* **warehouses:** temporarily disable DuckLake connections ([#34405](https://github.com/lightdash/lightdash/issues/34405)) ([0764db3](https://github.com/lightdash/lightdash/commit/0764db384fab5523dae31f3d53c6bdf5fe6a48a0))
+
+## [3.550.6](https://github.com/lightdash/lightdash/compare/3.550.5...3.550.6) (2026-12-08)
+
+
+### Bug Fixes
+
+* **scheduler:** pause deliveries when their owner changes ([#34403](https://github.com/lightdash/lightdash/issues/34403)) ([0ef62db](https://github.com/lightdash/lightdash/commit/0ef62db08fb749eba0592888a3b238601111e0b2))
+
+## [3.550.5](https://github.com/lightdash/lightdash/compare/3.550.4...3.550.5) (2026-12-08)
+
+
+### Bug Fixes
+
+* add sign-in methods only from account settings ([#34401](https://github.com/lightdash/lightdash/issues/34401)) ([e1c2334](https://github.com/lightdash/lightdash/commit/e1c2334e56738f0185d33d1175578caa22460dce))
+
+## [3.550.4](https://github.com/lightdash/lightdash/compare/3.550.3...3.550.4) (2026-12-08)
+
+
+### Bug Fixes
+
+* **backend:** use one project for dashboard available filters ([#34400](https://github.com/lightdash/lightdash/issues/34400)) ([a010d62](https://github.com/lightdash/lightdash/commit/a010d62498886de636e2bb5e75eeccf9f89aaba2))
+
+## [3.550.3](https://github.com/lightdash/lightdash/compare/3.550.2...3.550.3) (2026-12-08)
+
+
+### Bug Fixes
+
+* **backend:** explain a refused headless browser connection ([#34398](https://github.com/lightdash/lightdash/issues/34398)) ([94a02d7](https://github.com/lightdash/lightdash/commit/94a02d7970ab6ddcd6e001f3c32ccf19f2ee70d0))
+
+## [3.550.2](https://github.com/lightdash/lightdash/compare/3.550.1...3.550.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* update markdown tile handling ([#34392](https://github.com/lightdash/lightdash/issues/34392)) ([5154364](https://github.com/lightdash/lightdash/commit/5154364578f7c70fc5b68978ab370b488027c163))
+
+## [3.550.1](https://github.com/lightdash/lightdash/compare/3.550.0...3.550.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **oauth:** accept consent only from the authorization page ([#34391](https://github.com/lightdash/lightdash/issues/34391)) ([2685c26](https://github.com/lightdash/lightdash/commit/2685c265b5c2d765900e263ec0e244b8f461e946))
+
+# [3.550.0](https://github.com/lightdash/lightdash/compare/3.549.3...3.550.0) (2026-12-07)
+
+
+### Features
+
+* **auth:** limit the first organization to a configured admin email ([#34390](https://github.com/lightdash/lightdash/issues/34390)) ([a4dbf1a](https://github.com/lightdash/lightdash/commit/a4dbf1a4c0408f268c835fae5527db8b59ed4d5f))
+
+## [3.549.3](https://github.com/lightdash/lightdash/compare/3.549.2...3.549.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **backend:** disable headless browser rendering for image and PDF exports ([#34388](https://github.com/lightdash/lightdash/issues/34388)) ([34f6896](https://github.com/lightdash/lightdash/commit/34f689686676a14e384fc9d2e7b75d66174ce4f6))
+* **frontend:** cancel leftover timers before test env teardown ([#34386](https://github.com/lightdash/lightdash/issues/34386)) ([abb8d5d](https://github.com/lightdash/lightdash/commit/abb8d5d0b338cc04e0c30fd37adb395b2ed79ac0))
+
+## [3.549.2](https://github.com/lightdash/lightdash/compare/3.549.1...3.549.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **warehouses:** tighten DuckLake connection settings ([#34384](https://github.com/lightdash/lightdash/issues/34384)) ([7c661ac](https://github.com/lightdash/lightdash/commit/7c661aca8c67a3fb133517367b01c9b1e46fa28e))
+
+## [3.549.1](https://github.com/lightdash/lightdash/compare/3.549.0...3.549.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **duckdb:** restrict user SQL to listed functions ([#34383](https://github.com/lightdash/lightdash/issues/34383)) ([8c6c1a7](https://github.com/lightdash/lightdash/commit/8c6c1a7902170318dd82b40fe863c600334eb046))
+
+# [3.549.0](https://github.com/lightdash/lightdash/compare/3.548.1...3.549.0) (2026-12-07)
+
+
+### Features
+
+* block personal email sign-up by default in Cloud ([#34382](https://github.com/lightdash/lightdash/issues/34382)) ([ee023ce](https://github.com/lightdash/lightdash/commit/ee023ce762ce58edcb350eae4d0cd5d7b5320d52))
+
+## [3.548.1](https://github.com/lightdash/lightdash/compare/3.548.0...3.548.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **clickhouse:** build the connection URL from a validated host and port ([#34363](https://github.com/lightdash/lightdash/issues/34363)) ([1e451d3](https://github.com/lightdash/lightdash/commit/1e451d30c0991fab34952721181542540eaed5cd))
+
+# [3.548.0](https://github.com/lightdash/lightdash/compare/3.547.5...3.548.0) (2026-12-07)
+
+
+### Features
+
+* add flag to block personal email self-serve sign-up ([#34380](https://github.com/lightdash/lightdash/issues/34380)) ([80310f8](https://github.com/lightdash/lightdash/commit/80310f833bb26ff056b60162bd7f006419271596))
+
+## [3.547.5](https://github.com/lightdash/lightdash/compare/3.547.4...3.547.5) (2026-12-07)
+
+
+### Bug Fixes
+
+* **duckdb:** refuse the settings view and file tables on every session ([#34374](https://github.com/lightdash/lightdash/issues/34374)) ([47468f3](https://github.com/lightdash/lightdash/commit/47468f34873fa3f2a244476065f492a57b2a6aa2))
+
+## [3.547.4](https://github.com/lightdash/lightdash/compare/3.547.3...3.547.4) (2026-12-07)
+
+
+### Bug Fixes
+
+* **duckdb:** lock session configuration after setup ([#34373](https://github.com/lightdash/lightdash/issues/34373)) ([171884f](https://github.com/lightdash/lightdash/commit/171884f417f3c5c856ec7ed42cb2e2c9de4cb91e))
+
+## [3.547.3](https://github.com/lightdash/lightdash/compare/3.547.2...3.547.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **query:** align pre-aggregate storage options ([#34371](https://github.com/lightdash/lightdash/issues/34371)) ([9b8828a](https://github.com/lightdash/lightdash/commit/9b8828ad0809cdb8478233126ebe87333d6dea60))
+
+## [3.547.2](https://github.com/lightdash/lightdash/compare/3.547.1...3.547.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **query:** let compose sessions read only the files they reference ([#34370](https://github.com/lightdash/lightdash/issues/34370)) ([4502f39](https://github.com/lightdash/lightdash/commit/4502f394c26756df4d166d46bdb4ec0f2e0b0ae1))
+* **warehouses:** keep environment values out of DuckDB settings ([#34368](https://github.com/lightdash/lightdash/issues/34368)) ([9862982](https://github.com/lightdash/lightdash/commit/9862982d293c7202ca5bf7c231ef1c4d2e12246e))
+* **warehouses:** limit DuckLake sessions to the lake and object storage ([#34369](https://github.com/lightdash/lightdash/issues/34369)) ([6eaf499](https://github.com/lightdash/lightdash/commit/6eaf499430d53d907a6800042862448b9262fceb))
+
+## [3.547.1](https://github.com/lightdash/lightdash/compare/3.547.0...3.547.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **duckdb:** block serialized SQL helpers and more file readers in user SQL ([#34352](https://github.com/lightdash/lightdash/issues/34352)) ([fd238a6](https://github.com/lightdash/lightdash/commit/fd238a6bc704830c8fca5cb935ca2611b082bd46))
+
+# [3.547.0](https://github.com/lightdash/lightdash/compare/3.546.1...3.547.0) (2026-12-07)
+
+
+### Features
+
+* **backend:** complete LIGHTDASH_SECRET rotation support ([#34367](https://github.com/lightdash/lightdash/issues/34367)) ([538cbc7](https://github.com/lightdash/lightdash/commit/538cbc74fb1e3ee528d351d4245c39cba6703f6d))
+
+## [3.546.1](https://github.com/lightdash/lightdash/compare/3.546.0...3.546.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **bigquery:** validate connection settings in all client paths ([#34365](https://github.com/lightdash/lightdash/issues/34365)) ([f27abf8](https://github.com/lightdash/lightdash/commit/f27abf88a112f516169443e21f50027cfbb63a42))
+* **duckdb:** apply storage-only session settings to compose queries ([#34366](https://github.com/lightdash/lightdash/issues/34366)) ([c2e4f10](https://github.com/lightdash/lightdash/commit/c2e4f10a7dc4dc840fdc9695cb8791f8197995ee))
+
+# [3.546.0](https://github.com/lightdash/lightdash/compare/3.545.0...3.546.0) (2026-12-06)
+
+
+### Bug Fixes
+
+* **semantic-studio:** check versions only within the models a change set deploys ([#34340](https://github.com/lightdash/lightdash/issues/34340)) ([38124a7](https://github.com/lightdash/lightdash/commit/38124a7d256f37736f5e7050e5072cbdc4ea0a29))
+
+
+### Features
+
+* **cli:** refuse uploading a live model file changed since download ([#34346](https://github.com/lightdash/lightdash/issues/34346)) ([03d0dde](https://github.com/lightdash/lightdash/commit/03d0ddecbf8bfbd05a7125e03fcdf2a9f3c9251e))
+* **live-sources:** build live explores from model documents behind a flag ([#34342](https://github.com/lightdash/lightdash/issues/34342)) ([db38a95](https://github.com/lightdash/lightdash/commit/db38a959226b1fb2312c722a2bc19de56a7c6c5a))
+* **live-sources:** keep live models only in model documents ([#34343](https://github.com/lightdash/lightdash/issues/34343)) ([c8f03dd](https://github.com/lightdash/lightdash/commit/c8f03ddf1ac32f2a119da0c24472789170d2e1a6))
+* **live-sources:** store a new live source's starting models as documents ([#34344](https://github.com/lightdash/lightdash/issues/34344)) ([89c5c9f](https://github.com/lightdash/lightdash/commit/89c5c9f6fdd42cdf9de231b0200c01db42bbbba2))
+* **semantic-studio:** let model documents belong to a live source ([#34339](https://github.com/lightdash/lightdash/issues/34339)) ([f72c755](https://github.com/lightdash/lightdash/commit/f72c7553ded757971dd7be56bc8693f8d16d728a))
+
+# [3.545.0](https://github.com/lightdash/lightdash/compare/3.544.0...3.545.0) (2026-12-06)
+
+
+### Features
+
+* **live-sources:** list and autocomplete live tables in the SQL runner ([#34362](https://github.com/lightdash/lightdash/issues/34362)) ([4cfe08c](https://github.com/lightdash/lightdash/commit/4cfe08cdc1d3e1458fbb7077199a623e1e04c60d))
+* **live-sources:** read every row up to the cap for SQL without a LIMIT ([#34359](https://github.com/lightdash/lightdash/issues/34359)) ([61e1e9d](https://github.com/lightdash/lightdash/commit/61e1e9d8cf22b644eefbb2640c4f76b467f1d8ac))
+* **live-sources:** read SELECTs without totals at one row per record in SQL on live tables ([#34360](https://github.com/lightdash/lightdash/issues/34360)) ([6c9067b](https://github.com/lightdash/lightdash/commit/6c9067be4cf8b8fb55395b0fe678744b2868f105))
+
+# [3.544.0](https://github.com/lightdash/lightdash/compare/3.543.2...3.544.0) (2026-12-06)
+
+
+### Bug Fixes
+
+* **live-sources:** accept inclusive date bounds on PostHog live tables ([#34353](https://github.com/lightdash/lightdash/issues/34353)) ([a72e781](https://github.com/lightdash/lightdash/commit/a72e78168796b6c4344240cfe2694a23c5f35900))
+* **live-sources:** keep outer filters, BETWEEN and Reports MIN/MAX correct in SQL on live tables ([#34357](https://github.com/lightdash/lightdash/issues/34357)) ([ab0b3aa](https://github.com/lightdash/lightdash/commit/ab0b3aaafff48e49865acc2c043b13fdafdee32a))
+* **live-sources:** read Monday week columns for DATE_TRUNC week on Reports live tables ([#34354](https://github.com/lightdash/lightdash/issues/34354)) ([d5d44d8](https://github.com/lightdash/lightdash/commit/d5d44d8a0c1b96d6182d50142297566a7028c878))
+
+
+### Features
+
+* **live-sources:** read plain column names in SQL on live tables ([#34355](https://github.com/lightdash/lightdash/issues/34355)) ([3043678](https://github.com/lightdash/lightdash/commit/3043678bb5611fa3917466288d46b06586f2b39c))
+* **live-sources:** return AS names in SQL on live tables ([#34356](https://github.com/lightdash/lightdash/issues/34356)) ([96fb95e](https://github.com/lightdash/lightdash/commit/96fb95eb9649f5ea6c097ab2827a8fffb5c2c1b8))
+
+## [3.543.2](https://github.com/lightdash/lightdash/compare/3.543.1...3.543.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **live-sources:** keep live source models uploaded before the source is connected ([#34316](https://github.com/lightdash/lightdash/issues/34316)) ([9e9bc06](https://github.com/lightdash/lightdash/commit/9e9bc064cfb5a08991acaf7bf50336a03abb5031))
+
+## [3.543.1](https://github.com/lightdash/lightdash/compare/3.543.0...3.543.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **live-sources:** refuse access rules a live source model can't enforce ([#34312](https://github.com/lightdash/lightdash/issues/34312)) ([778d76a](https://github.com/lightdash/lightdash/commit/778d76ae7b72664bb7beb76cc85fcba45b62e51c))
+* **live-sources:** refuse live explores on the legacy run and field search paths ([#34313](https://github.com/lightdash/lightdash/issues/34313)) ([8d94422](https://github.com/lightdash/lightdash/commit/8d9442235511ab1c0fa73bb2daff7e69c3493eee))
+* **live-sources:** test a saved source only with its integration's own request ([#34311](https://github.com/lightdash/lightdash/issues/34311)) ([ec34f8b](https://github.com/lightdash/lightdash/commit/ec34f8bc523fdf4efe591e5d5719f04798a7ba40))
+
+# [3.543.0](https://github.com/lightdash/lightdash/compare/3.542.0...3.543.0) (2026-12-06)
+
+
+### Features
+
+* **live-sources:** keep a live source's admin settings in its YAML file ([#34314](https://github.com/lightdash/lightdash/issues/34314)) ([b3f5a33](https://github.com/lightdash/lightdash/commit/b3f5a33e90213bec4aa735b58479c601ddcf223f))
+
+# [3.542.0](https://github.com/lightdash/lightdash/compare/3.541.0...3.542.0) (2026-12-06)
+
+
+### Features
+
+* **live-sources:** live sources get their own CLI flags and as-code service ([#34309](https://github.com/lightdash/lightdash/issues/34309)) ([3c0ff01](https://github.com/lightdash/lightdash/commit/3c0ff01a1089ba4eea39af085ae7bdb4e022006e))
+
+# [3.541.0](https://github.com/lightdash/lightdash/compare/3.540.0...3.541.0) (2026-12-06)
+
+
+### Features
+
+* **live-sources:** add /live-sources routes and deprecate live-only external connection routes ([#34303](https://github.com/lightdash/lightdash/issues/34303)) ([e90e32f](https://github.com/lightdash/lightdash/commit/e90e32faa574a8570bd74dee93bb762604d90990))
+* **live-sources:** call /live-sources routes from the live source frontend ([#34305](https://github.com/lightdash/lightdash/issues/34305)) ([8a5b617](https://github.com/lightdash/lightdash/commit/8a5b61782a3ffdee9f04396f8808146227a7dd82))
+
+# [3.540.0](https://github.com/lightdash/lightdash/compare/3.539.0...3.540.0) (2026-12-05)
+
+
+### Features
+
+* **live-sources:** fire live_source lifecycle events ([#34299](https://github.com/lightdash/lightdash/issues/34299)) ([7773796](https://github.com/lightdash/lightdash/commit/7773796a40c2eb2437abb5ad8c220a0f4deb76c6))
+
+# [3.539.0](https://github.com/lightdash/lightdash/compare/3.538.0...3.539.0) (2026-12-05)
+
+
+### Features
+
+* **live-sources:** run full SQL on live tables, with DuckDB for what the vendor can't ([#34254](https://github.com/lightdash/lightdash/issues/34254)) ([18a3ad3](https://github.com/lightdash/lightdash/commit/18a3ad330c08e937a978a25ec4958239884ce542)), closes [#34256](https://github.com/lightdash/lightdash/issues/34256)
+
+# [3.538.0](https://github.com/lightdash/lightdash/compare/3.537.0...3.538.0) (2026-12-05)
+
+
+### Features
+
+* **live-sources:** parse live SQL with DuckDB and govern every live query ([#34246](https://github.com/lightdash/lightdash/issues/34246)) ([59edc18](https://github.com/lightdash/lightdash/commit/59edc189a3ced322e116c43dcd72ecf845518f71))
+* **live-sources:** query Reports live tables in SQL, with GROUP BY setting the grain ([#34249](https://github.com/lightdash/lightdash/issues/34249)) ([4af0290](https://github.com/lightdash/lightdash/commit/4af02905b51ea22062c6cf3f8b40925403c6348f))
+* **live-sources:** translate PostHog YAML fields from LQL to HogQL ([#34251](https://github.com/lightdash/lightdash/issues/34251)) ([07987df](https://github.com/lightdash/lightdash/commit/07987df7fded2284f47065d24e8bdccf07afa541))
+
+# [3.537.0](https://github.com/lightdash/lightdash/compare/3.536.0...3.537.0) (2026-12-05)
+
+
+### Bug Fixes
+
+* **live-sources:** limit native queries on live sources to project admins ([#34242](https://github.com/lightdash/lightdash/issues/34242)) ([e80dd79](https://github.com/lightdash/lightdash/commit/e80dd79c4486933712db5f91332eaa1b5eb469ec))
+* **live-sources:** say the narrow-by hint once in row-cap refusals ([#34247](https://github.com/lightdash/lightdash/issues/34247)) ([f7f8343](https://github.com/lightdash/lightdash/commit/f7f83434280d75d9405b081520f09d6e60d896aa))
+
+
+### Features
+
+* **live-sources:** run Salesforce CASE fields across lookup joins ([#34245](https://github.com/lightdash/lightdash/issues/34245)) ([c58c63e](https://github.com/lightdash/lightdash/commit/c58c63e7844c318b2128c6dd57f5fee01484c928))
+
+# [3.536.0](https://github.com/lightdash/lightdash/compare/3.535.1...3.536.0) (2026-12-05)
+
+
+### Features
+
+* **live-sources:** Salesforce computes fields SOQL can't express in the local step ([#34243](https://github.com/lightdash/lightdash/issues/34243)) ([bef096e](https://github.com/lightdash/lightdash/commit/bef096ec535f6c899de2d561774b8972ed5dc9ed))
+
+## [3.535.1](https://github.com/lightdash/lightdash/compare/3.535.0...3.535.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **live-sources:** show Google Ads error codes and log Google failures ([#34044](https://github.com/lightdash/lightdash/issues/34044)) ([9f602c4](https://github.com/lightdash/lightdash/commit/9f602c429756f7593af2d2668178b00c54f1b9f4))
+
+# [3.535.0](https://github.com/lightdash/lightdash/compare/3.534.0...3.535.0) (2026-12-05)
+
+
+### Features
+
+* **live-sources:** join reports of one live source in the local step ([#34220](https://github.com/lightdash/lightdash/issues/34220)) ([aeac62c](https://github.com/lightdash/lightdash/commit/aeac62c3f0030e7a8b0dd027971fa7312001cea3))
+
+# [3.534.0](https://github.com/lightdash/lightdash/compare/3.533.0...3.534.0) (2026-12-05)
+
+
+### Features
+
+* **live-sources:** agents see the live table SQL reads for SQL-kind live sources ([#34226](https://github.com/lightdash/lightdash/issues/34226)) ([a3bb780](https://github.com/lightdash/lightdash/commit/a3bb780f607da980d9c91d7fa1b790b0872ea147))
+* **live-sources:** join Salesforce models along lookups in one SOQL query ([#34224](https://github.com/lightdash/lightdash/issues/34224)) ([b9058bf](https://github.com/lightdash/lightdash/commit/b9058bfde6c7c9e5e6fc0c17b7c14fe848f5b8ef))
+* **live-sources:** run stored YAML custom fields in PostHog's HogQL ([#34219](https://github.com/lightdash/lightdash/issues/34219)) ([81de343](https://github.com/lightdash/lightdash/commit/81de3439ef9691d2cfd7b1418577e1653399cc54))
+* **live-sources:** run whole Salesforce live queries in SOQL, refusing what it can't express ([#34222](https://github.com/lightdash/lightdash/issues/34222)) ([0acaf69](https://github.com/lightdash/lightdash/commit/0acaf69feec2b4c859dfd446cbbaab3a553f5640))
+* **live-sources:** SQL reads Records live tables, with COUNT(*) as the table Count ([#34228](https://github.com/lightdash/lightdash/issues/34228)) ([a98ad17](https://github.com/lightdash/lightdash/commit/a98ad172f590b8e2f144581958cd06ba031eea86))
+* **live-sources:** SQL runner runs SQL on SQL-kind live tables as live queries ([#34225](https://github.com/lightdash/lightdash/issues/34225)) ([f4e8cb2](https://github.com/lightdash/lightdash/commit/f4e8cb2df662749b13ca60f4b89270716df4077c))
+
+# [3.533.0](https://github.com/lightdash/lightdash/compare/3.532.0...3.533.0) (2026-12-05)
+
+
+### Features
+
+* **live-sources:** run the live query's local step as one DuckDB query ([#34221](https://github.com/lightdash/lightdash/issues/34221)) ([0314822](https://github.com/lightdash/lightdash/commit/0314822a0677fc608ec5de079cc0483ce6bb6ef1))
+
+# [3.532.0](https://github.com/lightdash/lightdash/compare/3.531.1...3.532.0) (2026-12-05)
+
+
+### Features
+
+* **live-sources:** build live source explores from stored YAML over the catalog ([#34167](https://github.com/lightdash/lightdash/issues/34167)) ([cbcc250](https://github.com/lightdash/lightdash/commit/cbcc250a99da22d8102c3b756c9dec0ad3bfe058)), closes [#34191](https://github.com/lightdash/lightdash/issues/34191)
+
+## [3.531.1](https://github.com/lightdash/lightdash/compare/3.531.0...3.531.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **live-sources:** point the field source test at a fixture that still exists ([#34217](https://github.com/lightdash/lightdash/issues/34217)) ([071d12c](https://github.com/lightdash/lightdash/commit/071d12c585f6bd48bcbaa373e7547cda1d02521e))
+
+# [3.531.0](https://github.com/lightdash/lightdash/compare/3.530.0...3.531.0) (2026-12-05)
+
+
+### Bug Fixes
+
+* **live-sources:** Studio shows a live field's source like a warehouse column ([#34213](https://github.com/lightdash/lightdash/issues/34213)) ([912ec18](https://github.com/lightdash/lightdash/commit/912ec18aaaf88888d8a0ccfedbaa0788db048ba7))
+
+
+### Features
+
+* **live-sources:** refuse Records queries over the row cap early, naming filters ([#34216](https://github.com/lightdash/lightdash/issues/34216)) ([caffe5f](https://github.com/lightdash/lightdash/commit/caffe5f42ab929a227d9bdb4580d5290b9194a5e))
+
+# [3.530.0](https://github.com/lightdash/lightdash/compare/3.529.0...3.530.0) (2026-12-05)
+
+
+### Features
+
+* **live-sources:** lightdash download and upload carry each live source's model YAML ([#34188](https://github.com/lightdash/lightdash/issues/34188)) ([1896e6b](https://github.com/lightdash/lightdash/commit/1896e6b55cf2952e3f7e4ca9ac9fd41d80263602))
+* **live-sources:** Refresh records a catalog diff with the models and charts it affects ([#34166](https://github.com/lightdash/lightdash/issues/34166)) ([f1813ae](https://github.com/lightdash/lightdash/commit/f1813aefdc4b0028cca8903668d1bf410666e297))
+* **live-sources:** Refresh results show a diff of what changed in the catalog ([#34169](https://github.com/lightdash/lightdash/issues/34169)) ([7cbb5b7](https://github.com/lightdash/lightdash/commit/7cbb5b7d6ccc116854f8dcdf31fcbfe040251868))
+* **live-sources:** Semantic Studio downloads and uploads a live source's model YAML ([#34190](https://github.com/lightdash/lightdash/issues/34190)) ([0ee4a10](https://github.com/lightdash/lightdash/commit/0ee4a1031b7bd366f5dbff9eadb3e442d60d4a61))
+
+# [3.529.0](https://github.com/lightdash/lightdash/compare/3.528.0...3.529.0) (2026-12-05)
+
+
+### Features
+
+* **live-sources:** compute Records metrics and filters in composer ([#34153](https://github.com/lightdash/lightdash/issues/34153)) ([9783405](https://github.com/lightdash/lightdash/commit/9783405dfb12154b1a26392b87a590a1cb7936cf))
+* **live-sources:** count GitHub search rows locally when Count is split ([#34214](https://github.com/lightdash/lightdash/issues/34214)) ([861084c](https://github.com/lightdash/lightdash/commit/861084c5f45f529a9f842c974a0055ebd8cf1cab))
+* **live-sources:** run Records joins as dependent fetches joined in composer ([#34168](https://github.com/lightdash/lightdash/issues/34168)) ([88c1150](https://github.com/lightdash/lightdash/commit/88c1150bbb996c8ca7e99431856e1a10fdce6777))
+* **live-sources:** split HubSpot Count by fields, counted from records ([#34187](https://github.com/lightdash/lightdash/issues/34187)) ([34656b2](https://github.com/lightdash/lightdash/commit/34656b2f61a73c500863373ba26d40516c13abb3))
+
+# [3.528.0](https://github.com/lightdash/lightdash/compare/3.527.0...3.528.0) (2026-12-04)
+
+
+### Features
+
+* **demo:** open a project picker on a visitor's first landing (PROD-13937) ([#34156](https://github.com/lightdash/lightdash/issues/34156)) ([1300b0b](https://github.com/lightdash/lightdash/commit/1300b0b8929e3a134d49e9dfcf5bb60de71ff1fa))
+
+# [3.527.0](https://github.com/lightdash/lightdash/compare/3.526.2...3.527.0) (2026-12-04)
+
+
+### Features
+
+* **live-sources:** bind Lightdash models to a live source with live_source ([#34148](https://github.com/lightdash/lightdash/issues/34148)) ([1f0e8c9](https://github.com/lightdash/lightdash/commit/1f0e8c9e60e991f3d7d89555374a78aa49c27653))
+* **live-sources:** each live source stores its own model YAML ([#34155](https://github.com/lightdash/lightdash/issues/34155)) ([453d9b0](https://github.com/lightdash/lightdash/commit/453d9b066e4d2c452f78f94523ffbb0b5038076f))
+* **live-sources:** render live source explores as model YAML ([#34149](https://github.com/lightdash/lightdash/issues/34149)) ([d89e675](https://github.com/lightdash/lightdash/commit/d89e6750501233dc6b04c196bd8fee90894159e2))
+* **live-sources:** show a live source explore's YAML in Semantic Studio, read only ([#34152](https://github.com/lightdash/lightdash/issues/34152)) ([5f2f3a9](https://github.com/lightdash/lightdash/commit/5f2f3a9a345b6bd37dafb1b252904ff26fa6cf5d))
+
+## [3.526.2](https://github.com/lightdash/lightdash/compare/3.526.1...3.526.2) (2026-12-04)
+
+
+### Performance Improvements
+
+* **composer:** run DuckDB queries on local copies of their references ([#34080](https://github.com/lightdash/lightdash/issues/34080)) ([4a7d133](https://github.com/lightdash/lightdash/commit/4a7d133b67aaa76aa79266ac46cf68dfd0f5ab87))
+
+## [3.526.1](https://github.com/lightdash/lightdash/compare/3.526.0...3.526.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* keep pause warnings visible in delivery summaries ([#34041](https://github.com/lightdash/lightdash/issues/34041)) ([7267a02](https://github.com/lightdash/lightdash/commit/7267a0279fb5a4671dbe84ab91962de9c0dbf400))
+
+# [3.526.0](https://github.com/lightdash/lightdash/compare/3.525.0...3.526.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **explorer:** section bars and quieter rules so the results table reads in dark mode ([#34160](https://github.com/lightdash/lightdash/issues/34160)) ([668b21a](https://github.com/lightdash/lightdash/commit/668b21a25434720acad65344287d76f0cd5fdb21))
+
+
+### Features
+
+* **comments:** let people turn comment emails off for themselves ([#34158](https://github.com/lightdash/lightdash/issues/34158)) ([3115b95](https://github.com/lightdash/lightdash/commit/3115b956bef2e403e4a0e9d407fc5e2cf28cb0ee))
+* **scheduler:** notify owners when a delivery loses its last destination ([#34033](https://github.com/lightdash/lightdash/issues/34033)) ([cdf3334](https://github.com/lightdash/lightdash/commit/cdf333481da1ef933ed6b35d1751bf389962ba42))
+
+# [3.525.0](https://github.com/lightdash/lightdash/compare/3.524.1...3.525.0) (2026-12-04)
+
+
+### Features
+
+* **charts:** expose null gaps for mixed line charts ([#32528](https://github.com/lightdash/lightdash/issues/32528)) ([77ef3b7](https://github.com/lightdash/lightdash/commit/77ef3b7a5554624442184e4f16ee155fae00f7aa))
+
+## [3.524.1](https://github.com/lightdash/lightdash/compare/3.524.0...3.524.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ai-agent:** truncate long pinned content names above chat messages ([#34159](https://github.com/lightdash/lightdash/issues/34159)) ([e4c3c56](https://github.com/lightdash/lightdash/commit/e4c3c5643fd8797b12c453943ff72b8acec2f703))
+
+# [3.524.0](https://github.com/lightdash/lightdash/compare/3.523.0...3.524.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ai:** make "High reasoning" raise Claude's reasoning effort ([#34032](https://github.com/lightdash/lightdash/issues/34032)) ([f6b6e4f](https://github.com/lightdash/lightdash/commit/f6b6e4ffc9d03c3fd046d518cae1c1084b558ef8))
+
+
+### Features
+
+* **ai:** call composer charts fusion queries in agent and MCP text ([#34136](https://github.com/lightdash/lightdash/issues/34136)) ([0727d1f](https://github.com/lightdash/lightdash/commit/0727d1f7a20ec9b791bb225a62fe85520da37a39))
+* call composer queries fusion queries in user-facing copy ([#34131](https://github.com/lightdash/lightdash/issues/34131)) ([0383952](https://github.com/lightdash/lightdash/commit/038395203569cd12e68ca6f12b76d7aefb770d62))
+
+# [3.523.0](https://github.com/lightdash/lightdash/compare/3.522.0...3.523.0) (2026-12-04)
+
+
+### Features
+
+* **comments:** let admins turn mention emails on in settings ([#34042](https://github.com/lightdash/lightdash/issues/34042)) ([c1c6345](https://github.com/lightdash/lightdash/commit/c1c63453d3e0b252ee56e678d7c96d7617e5d3e4))
+
+# [3.522.0](https://github.com/lightdash/lightdash/compare/3.521.2...3.522.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* pre-select the user's Google account in BigQuery sign-in ([#34142](https://github.com/lightdash/lightdash/issues/34142)) ([8cbff27](https://github.com/lightdash/lightdash/commit/8cbff2738089f3a0a1c0c3827d5962e57c5cb704))
+
+
+### Features
+
+* **comments:** email people mentioned in dashboard comments ([#34026](https://github.com/lightdash/lightdash/issues/34026)) ([36a2239](https://github.com/lightdash/lightdash/commit/36a22394d5e7cf6a8edda4fcff80366a6f7e881e))
+
+## [3.521.2](https://github.com/lightdash/lightdash/compare/3.521.1...3.521.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **dashboards:** keep the actions menu open across header collapse ([#34143](https://github.com/lightdash/lightdash/issues/34143)) ([017195a](https://github.com/lightdash/lightdash/commit/017195a69c696b357fd85f66b715e90a32870c92))
+
+## [3.521.1](https://github.com/lightdash/lightdash/compare/3.521.0...3.521.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ai-router:** allow tagging admin-only agents in routing instructions ([#34141](https://github.com/lightdash/lightdash/issues/34141)) ([44b2f7e](https://github.com/lightdash/lightdash/commit/44b2f7eee7fb54cb68a938bd0839c1a4dede919b))
+
+# [3.521.0](https://github.com/lightdash/lightdash/compare/3.520.0...3.521.0) (2026-12-04)
+
+
+### Features
+
+* **live-sources:** download and upload live sources as code ([#34093](https://github.com/lightdash/lightdash/issues/34093)) ([26a337f](https://github.com/lightdash/lightdash/commit/26a337fcfaed72411cc4fa2a2ab0e438aa842622))
+
+# [3.520.0](https://github.com/lightdash/lightdash/compare/3.519.0...3.520.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **frontend:** stop Intercom console warnings when Intercom is not configured ([#34140](https://github.com/lightdash/lightdash/issues/34140)) ([f37cffa](https://github.com/lightdash/lightdash/commit/f37cffa9b604ac39d76856aa8f4894bced00e27c))
+
+
+### Features
+
+* **databricks:** project-level OAuth client for user sign-in ([#34139](https://github.com/lightdash/lightdash/issues/34139)) ([a18803e](https://github.com/lightdash/lightdash/commit/a18803e0cf36e2de82d0ab749bb25780d71a7f0b))
+
+# [3.519.0](https://github.com/lightdash/lightdash/compare/3.518.6...3.519.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **visualization:** keep top and bottom legends off the plot and axis title ([#34128](https://github.com/lightdash/lightdash/issues/34128)) ([0e45a2a](https://github.com/lightdash/lightdash/commit/0e45a2af31d1131a520c06c83dc53cd53d8cbb7f))
+
+
+### Features
+
+* **visualization:** chevrons for the scrolling legend page arrows ([#34130](https://github.com/lightdash/lightdash/issues/34130)) ([9f38fe1](https://github.com/lightdash/lightdash/commit/9f38fe170e13f8e22cca976462d696510b5dd57e))
+* **visualization:** dashed grid lines on line, area and scatter charts ([#34129](https://github.com/lightdash/lightdash/issues/34129)) ([cfa1e2b](https://github.com/lightdash/lightdash/commit/cfa1e2b2ce08d69112626e40c37537fa3b845673))
+
+## [3.518.6](https://github.com/lightdash/lightdash/compare/3.518.5...3.518.6) (2026-12-04)
+
+
+### Bug Fixes
+
+* **chart-types:** open the point menu in embedded dashboards ([#34123](https://github.com/lightdash/lightdash/issues/34123)) ([0a79ff6](https://github.com/lightdash/lightdash/commit/0a79ff6b8732ff70725769dbc9a42ede85d2face))
+
+## [3.518.5](https://github.com/lightdash/lightdash/compare/3.518.4...3.518.5) (2026-12-04)
+
+
+### Bug Fixes
+
+* **semantic-studio:** only offer the Code view where it can open ([#34127](https://github.com/lightdash/lightdash/issues/34127)) ([92f7121](https://github.com/lightdash/lightdash/commit/92f7121c5f71858895f3055aaf48fc61151cd10e))
+* update time zone data to current rules ([#33957](https://github.com/lightdash/lightdash/issues/33957)) ([7f41bd0](https://github.com/lightdash/lightdash/commit/7f41bd033e82ff640c1a2eb62940de7b2b5b6a66))
+
+## [3.518.4](https://github.com/lightdash/lightdash/compare/3.518.3...3.518.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* **scim:** empty a group when a PATCH removes its last member ([#34125](https://github.com/lightdash/lightdash/issues/34125)) ([ef2b476](https://github.com/lightdash/lightdash/commit/ef2b4769fe6701d0d01766c02b40419e3922ff64))
+* **scim:** remove group members sent by Entra as a value list ([#34124](https://github.com/lightdash/lightdash/issues/34124)) ([41d43cc](https://github.com/lightdash/lightdash/commit/41d43cc89c38e6c1161a2bb035f3643281565431))
+
+## [3.518.3](https://github.com/lightdash/lightdash/compare/3.518.2...3.518.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* preserve special characters in string filters ([#34119](https://github.com/lightdash/lightdash/issues/34119)) ([4bba376](https://github.com/lightdash/lightdash/commit/4bba3765f1980492f41f0add09e20820f50232f0))
+
+## [3.518.2](https://github.com/lightdash/lightdash/compare/3.518.1...3.518.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ai-agent:** read embedded agent results with the viewer's attributes ([#34030](https://github.com/lightdash/lightdash/issues/34030)) ([30a5d73](https://github.com/lightdash/lightdash/commit/30a5d73c077690bea3f1864e6a27df10aaa0d942))
+
+## [3.518.1](https://github.com/lightdash/lightdash/compare/3.518.0...3.518.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ci:** pin Sentry CLI to 3.8.2 in the image build ([#34120](https://github.com/lightdash/lightdash/issues/34120)) ([e80f15e](https://github.com/lightdash/lightdash/commit/e80f15ec582d5051b5e67a28f894a8d0c021a4d8))
+* **mcp:** accept charts without a dashboard in create_content ([#33960](https://github.com/lightdash/lightdash/issues/33960)) ([5aa961d](https://github.com/lightdash/lightdash/commit/5aa961d713143ae61167e4aface4d323d4016c18))
+
+# [3.518.0](https://github.com/lightdash/lightdash/compare/3.517.2...3.518.0) (2026-12-04)
+
+
+### Features
+
+* **mcp:** render_chart draws a node of a query result ([#33940](https://github.com/lightdash/lightdash/issues/33940)) ([de5ce58](https://github.com/lightdash/lightdash/commit/de5ce586f2218b6979a6eb27faf82ce03a5fd4fd))
+
+## [3.517.2](https://github.com/lightdash/lightdash/compare/3.517.1...3.517.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **embed:** keep dashboards with composer charts working on older React SDKs ([#34034](https://github.com/lightdash/lightdash/issues/34034)) ([209f79c](https://github.com/lightdash/lightdash/commit/209f79c9c80a69d5bc73f9604de3a6f3694ced43))
+
+## [3.517.1](https://github.com/lightdash/lightdash/compare/3.517.0...3.517.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **comments:** only mention users who can read the dashboard's comments ([#34008](https://github.com/lightdash/lightdash/issues/34008)) ([67a7c13](https://github.com/lightdash/lightdash/commit/67a7c138e24ee0a22483e82bd01ef083e7c02646))
+
+# [3.517.0](https://github.com/lightdash/lightdash/compare/3.516.0...3.517.0) (2026-12-04)
+
+
+### Bug Fixes
+
+* **content:** list data apps above charts in space content ([#34109](https://github.com/lightdash/lightdash/issues/34109)) ([714fdd8](https://github.com/lightdash/lightdash/commit/714fdd8b5081413997e4e8a4a8b744e68e805080))
+* **demo:** keep AI agent threads separate per demo visitor (PROD-13761) ([#34113](https://github.com/lightdash/lightdash/issues/34113)) ([1857340](https://github.com/lightdash/lightdash/commit/18573405d9745ca7f1e1596bd41d77ebbf3c6c9e))
+* leave member emails out of project access list for non-managers (PROD-13811) ([#34110](https://github.com/lightdash/lightdash/issues/34110)) ([9f97ceb](https://github.com/lightdash/lightdash/commit/9f97cebc63f4dc56308ec766353ffb71503a1a49))
+
+
+### Features
+
+* **ai-agents:** read-only agent settings for viewers (PROD-13809) ([#34111](https://github.com/lightdash/lightdash/issues/34111)) ([0552376](https://github.com/lightdash/lightdash/commit/0552376d66059b1814e60dc97064f9b75f827ebd))
+* **demo:** show settings read-only in demo mode and hide personal pages ([#34112](https://github.com/lightdash/lightdash/issues/34112)) ([cca5452](https://github.com/lightdash/lightdash/commit/cca54526c7b37bd43ae560ff1c641a7d8200c870))
+
+# [3.516.0](https://github.com/lightdash/lightdash/compare/3.515.0...3.516.0) (2026-12-03)
+
+
+### Bug Fixes
+
+* **live-sources:** read a Reports integration's kind from its catalog in the capabilities test ([#34114](https://github.com/lightdash/lightdash/issues/34114)) ([1a7f6ca](https://github.com/lightdash/lightdash/commit/1a7f6caa78da7711d57c5b3d5413e98b5c8e4b2a))
+
+
+### Features
+
+* **search:** record search index calls from content writes ([#34108](https://github.com/lightdash/lightdash/issues/34108)) ([cda445e](https://github.com/lightdash/lightdash/commit/cda445ef236b61be44e65f69c21ebe3872050434))
+
+# [3.515.0](https://github.com/lightdash/lightdash/compare/3.514.0...3.515.0) (2026-12-03)
+
+
+### Features
+
+* **live-sources:** add the catalog type, with Hydra and HubSpot declaring catalogs ([#34071](https://github.com/lightdash/lightdash/issues/34071)) ([2ed3219](https://github.com/lightdash/lightdash/commit/2ed321983e3d4dcdaa9d1a709960af73a35d517d))
+* **live-sources:** declare catalogs for every Records integration ([#34095](https://github.com/lightdash/lightdash/issues/34095)) ([40c6f20](https://github.com/lightdash/lightdash/commit/40c6f20130b57486a757cbc119a02ee209162a7c))
+* **live-sources:** declare catalogs for every Reports integration ([#34096](https://github.com/lightdash/lightdash/issues/34096)) ([b114971](https://github.com/lightdash/lightdash/commit/b114971349dd1c8842861f1a870fdf480259312a))
+* **live-sources:** PostHog declares its catalog, and every model has one ([#34097](https://github.com/lightdash/lightdash/issues/34097)) ([df46c4d](https://github.com/lightdash/lightdash/commit/df46c4d712ca1e37de2928a4cc2c06a62206bc1d))
+
+# [3.514.0](https://github.com/lightdash/lightdash/compare/3.513.0...3.514.0) (2026-12-03)
+
+
+### Features
+
+* **live-sources:** composer step regroups rows by metric additivity ([#34099](https://github.com/lightdash/lightdash/issues/34099)) ([aa35789](https://github.com/lightdash/lightdash/commit/aa35789250528dc489afc7f149f5e670b7cf5da6))
+* **live-sources:** integration queries run through a pass-through planner ([#34073](https://github.com/lightdash/lightdash/issues/34073)) ([53296bc](https://github.com/lightdash/lightdash/commit/53296bcdf1c64e5358d4512b2cbff520f81aefad))
+* **live-sources:** live pipelines of api fetch nodes and a composer step ([#34072](https://github.com/lightdash/lightdash/issues/34072)) ([2b54ccf](https://github.com/lightdash/lightdash/commit/2b54ccf6ed923f404d846594044b529b0787cb6b))
+* **live-sources:** refuse a planned query when a fetch it combines is cut short ([#34088](https://github.com/lightdash/lightdash/issues/34088)) ([886b486](https://github.com/lightdash/lightdash/commit/886b486c35e8349f37289ccf3661de93c2b51f09))
+* **live-sources:** Reports sources bin custom dimensions over the vendor's rows ([#34100](https://github.com/lightdash/lightdash/issues/34100)) ([918c66b](https://github.com/lightdash/lightdash/commit/918c66be5aeaacc21e7091c5149797c1cdb22935))
+
+# [3.513.0](https://github.com/lightdash/lightdash/compare/3.512.4...3.513.0) (2026-12-03)
+
+
+### Bug Fixes
+
+* allow metric reads and hide recent-thread chips in demo mode ([#34029](https://github.com/lightdash/lightdash/issues/34029)) ([6201d16](https://github.com/lightdash/lightdash/commit/6201d163e7bf2bb08225f560d58f928aa27e92f9))
+
+
+### Features
+
+* track refused actions and book-a-call clicks in demo mode ([#33989](https://github.com/lightdash/lightdash/issues/33989)) ([2b7cb40](https://github.com/lightdash/lightdash/commit/2b7cb40720c38037fb37b92a6ab0418c6ac54080))
+
+## [3.512.4](https://github.com/lightdash/lightdash/compare/3.512.3...3.512.4) (2026-12-03)
+
+
+### Bug Fixes
+
+* let charts with unselected custom metrics hit pre-aggregates ([#34036](https://github.com/lightdash/lightdash/issues/34036)) ([c2e9f67](https://github.com/lightdash/lightdash/commit/c2e9f6781104dbd77f7d8707f8371ea1bc8e8837))
+
+## [3.512.3](https://github.com/lightdash/lightdash/compare/3.512.2...3.512.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **dashboards:** make the actions menu items respond to clicks ([#34048](https://github.com/lightdash/lightdash/issues/34048)) ([eae8992](https://github.com/lightdash/lightdash/commit/eae89922f5b7f7f6b96a9ca8a15ad90d29f7bc96))
+
+## [3.512.2](https://github.com/lightdash/lightdash/compare/3.512.1...3.512.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **dashboard-controls:** stop filter pills clipping g, p and y ([#34047](https://github.com/lightdash/lightdash/issues/34047)) ([590b5a4](https://github.com/lightdash/lightdash/commit/590b5a4fa58982a1701c762918d89d952f3e1a69))
+
+## [3.512.1](https://github.com/lightdash/lightdash/compare/3.512.0...3.512.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **merge-queries:** keep a chart's merge when its edit page is opened directly ([#34038](https://github.com/lightdash/lightdash/issues/34038)) ([1f9c5c7](https://github.com/lightdash/lightdash/commit/1f9c5c79dfc08dec90d9193ccef22e506149a05e))
+
+# [3.512.0](https://github.com/lightdash/lightdash/compare/3.511.0...3.512.0) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent-identity:** explain why the shared agent account form cannot continue ([#34009](https://github.com/lightdash/lightdash/issues/34009)) ([e6769f5](https://github.com/lightdash/lightdash/commit/e6769f511b801826cb3737a08b8464eb7c63c630))
+
+
+### Features
+
+* **dashboard-filters:** filter dashboards on chart custom SQL dimensions ([#33894](https://github.com/lightdash/lightdash/issues/33894)) ([7faeea5](https://github.com/lightdash/lightdash/commit/7faeea5caf7bd9c98bd4ae206948f581b684df25))
+* **semantic-studio:** refresh the project and open compilation history from the Published menu ([#34040](https://github.com/lightdash/lightdash/issues/34040)) ([d032d2f](https://github.com/lightdash/lightdash/commit/d032d2feddada8e3a327b3f872f4f9c183841984))
+
+# [3.511.0](https://github.com/lightdash/lightdash/compare/3.510.0...3.511.0) (2026-12-03)
+
+
+### Features
+
+* show the book-a-call prompt for every write refused in demo mode ([#33974](https://github.com/lightdash/lightdash/issues/33974)) ([14fb780](https://github.com/lightdash/lightdash/commit/14fb78035245ae52eb16519e8502b5cac1a4f31c))
+
+# [3.510.0](https://github.com/lightdash/lightdash/compare/3.509.2...3.510.0) (2026-12-03)
+
+
+### Features
+
+* **ai:** let Ask AI see the open page and navigate ([#33902](https://github.com/lightdash/lightdash/issues/33902)) ([d1d9a65](https://github.com/lightdash/lightdash/commit/d1d9a65c95cc20b11b8e4a8bd24b13bbf11c15f1))
+* **nav:** open the Ask AI panel from the sidebar ([#33910](https://github.com/lightdash/lightdash/issues/33910)) ([f36a48c](https://github.com/lightdash/lightdash/commit/f36a48c6bd1b05b604dabe502b4b75f8bcab01c3))
+
 ## [3.509.2](https://github.com/lightdash/lightdash/compare/3.509.1...3.509.2) (2026-12-03)
 
 

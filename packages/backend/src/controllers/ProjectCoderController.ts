@@ -36,6 +36,12 @@ import {
     type ApiGoogleSheetsSyncAsCodeUpsertResponse,
     type ApiHomepageAsCodeListResponse,
     type ApiHomepageAsCodeUpsertResponse,
+    type ApiLiveSourceAsCodeListResponse,
+    type ApiLiveSourceAsCodeUpsertRequest,
+    type ApiLiveSourceAsCodeUpsertResponse,
+    type ApiLiveSourceModelAsCodeUpsertRequest,
+    type ApiLiveSourceModelAsCodeUpsertResponse,
+    type ApiLiveSourceModelsAsCodeResponse,
     type ApiScheduledDeliveryAsCodeListResponse,
     type ApiScheduledDeliveryAsCodeUpsertResponse,
     type ApiSpaceAsCodeListResponse,
@@ -57,6 +63,7 @@ import {
     type ExternalConnectionAsCode,
     type GoogleSheetsSyncAsCode,
     type HomepageAsCode,
+    type LiveSourceAsCode,
     type RegisteredAccount,
     type ScheduledDeliveryAsCode,
     type SpaceAsCode,
@@ -122,6 +129,35 @@ type ExternalConnectionCoder = {
         secret?: string,
         force?: boolean,
     ): Promise<ApiExternalConnectionAsCodeUpsertResponse['results']>;
+};
+
+type LiveSourceCoder = {
+    downloadLiveSources(
+        account: RegisteredAccount,
+        projectUuid: string,
+        slugs?: string[],
+        offset?: number,
+    ): Promise<ApiLiveSourceAsCodeListResponse['results']>;
+    upsertLiveSource(
+        account: RegisteredAccount,
+        projectUuid: string,
+        slug: string,
+        liveSource: LiveSourceAsCode,
+        force?: boolean,
+    ): Promise<ApiLiveSourceAsCodeUpsertResponse['results']>;
+    downloadLiveSourceModels(
+        account: RegisteredAccount,
+        projectUuid: string,
+        slug: string,
+    ): Promise<ApiLiveSourceModelsAsCodeResponse['results']>;
+    upsertLiveSourceModel(
+        account: RegisteredAccount,
+        projectUuid: string,
+        slug: string,
+        model: string,
+        yaml: string,
+        baseVersion?: number,
+    ): Promise<ApiLiveSourceModelAsCodeUpsertResponse['results']>;
 };
 
 type HomepageCoder = {
@@ -949,6 +985,58 @@ export class ProjectCoderController extends BaseController {
     }
 
     /**
+     * Get live sources in code representation, one per slug (the live
+     * source's explore prefix).
+     * Enterprise only; requires the manage LiveSource permission.
+     * Credentials, tokens and OAuth state are never included.
+     * @summary List live sources as code
+     */
+    @Tags('Projects')
+    @Middlewares(CODE_READ_MIDDLEWARES)
+    @SuccessResponse('200', 'Success')
+    @Get('/code/liveSources')
+    @OperationId('getCodeLiveSources')
+    async getLiveSourcesAsCode(
+        @Request() req: express.Request,
+        @Path() projectUuid: string,
+        @Query() slugs?: string[],
+        @Query() offset?: number,
+    ): Promise<ApiLiveSourceAsCodeListResponse> {
+        assertRegisteredAccount(req.account);
+        this.setStatus(200);
+        return codeSuccess(
+            await this.services
+                .getLiveSourceCoderService<LiveSourceCoder>()
+                .downloadLiveSources(req.account, projectUuid, slugs, offset),
+        );
+    }
+
+    /**
+     * Get a live source's model files, one per explore in use: the YAML
+     * saved for it, or the generated YAML while nothing is saved.
+     * Enterprise only; requires the manage LiveSource permission.
+     * @summary List a live source's model files as code
+     */
+    @Tags('Projects')
+    @Middlewares(CODE_READ_MIDDLEWARES)
+    @SuccessResponse('200', 'Success')
+    @Get('/code/liveSources/{slug}/models')
+    @OperationId('getCodeLiveSourceModels')
+    async getLiveSourceModelsAsCode(
+        @Request() req: express.Request,
+        @Path() projectUuid: string,
+        @Path() slug: string,
+    ): Promise<ApiLiveSourceModelsAsCodeResponse> {
+        assertRegisteredAccount(req.account);
+        this.setStatus(200);
+        return codeSuccess(
+            await this.services
+                .getLiveSourceCoderService<LiveSourceCoder>()
+                .downloadLiveSourceModels(req.account, projectUuid, slug),
+        );
+    }
+
+    /**
      * Upsert a virtual view from code representation
      * @summary Upsert virtual view as code
      */
@@ -1350,6 +1438,74 @@ export class ProjectCoderController extends BaseController {
                     body.connection,
                     body.secret,
                     force,
+                ),
+        );
+    }
+
+    /**
+     * Create a missing live source disconnected, or update the name and
+     * settings of the one whose explore prefix is this slug. Enterprise only; requires
+     * the manage LiveSource permission. It connects in the app.
+     * @summary Upsert live source as code
+     */
+    @Tags('Projects')
+    @Middlewares(CODE_WRITE_MIDDLEWARES)
+    @SuccessResponse('200', 'Success')
+    @Post('/code/liveSources/{slug}')
+    @OperationId('upsertCodeLiveSource')
+    async upsertLiveSourceAsCode(
+        @Request() req: express.Request,
+        @Path() projectUuid: string,
+        @Path() slug: string,
+        @Body() body: ApiLiveSourceAsCodeUpsertRequest,
+        @Query() force?: boolean,
+    ): Promise<ApiLiveSourceAsCodeUpsertResponse> {
+        assertRegisteredAccount(req.account);
+        this.setStatus(200);
+        return codeSuccess(
+            await this.services
+                .getLiveSourceCoderService<LiveSourceCoder>()
+                .upsertLiveSource(
+                    req.account,
+                    projectUuid,
+                    slug,
+                    body.liveSource,
+                    force,
+                ),
+        );
+    }
+
+    /**
+     * Store one model file of a live source, checked against its catalog
+     * and recorded in its history as code. A file that matches the current
+     * one changes nothing, so there is no force. Enterprise only; requires the manage LiveSource
+     * permission.
+     * @summary Upsert a live source's model file as code
+     */
+    @Tags('Projects')
+    @Middlewares(CODE_WRITE_MIDDLEWARES)
+    @SuccessResponse('200', 'Success')
+    @Post('/code/liveSources/{slug}/models/{model}')
+    @OperationId('upsertCodeLiveSourceModel')
+    async upsertLiveSourceModelAsCode(
+        @Request() req: express.Request,
+        @Path() projectUuid: string,
+        @Path() slug: string,
+        @Path() model: string,
+        @Body() body: ApiLiveSourceModelAsCodeUpsertRequest,
+    ): Promise<ApiLiveSourceModelAsCodeUpsertResponse> {
+        assertRegisteredAccount(req.account);
+        this.setStatus(200);
+        return codeSuccess(
+            await this.services
+                .getLiveSourceCoderService<LiveSourceCoder>()
+                .upsertLiveSourceModel(
+                    req.account,
+                    projectUuid,
+                    slug,
+                    model,
+                    body.yaml,
+                    body.baseVersion,
                 ),
         );
     }

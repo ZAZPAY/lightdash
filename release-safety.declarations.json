@@ -446,6 +446,40 @@
                     "mcp": []
                 }
             }
+        },
+        "deprecated-ai-agent-memory-endpoints-removed": {
+            "reason": "Retires the AI agent memory endpoints. An old web tab can receive a 404 for a memory link or see an error on the Memories page until refresh. Stored conversation and review data stays in place.",
+            "requiredStop": false,
+            "impact": {
+                "kind": "no-external-callers",
+                "firstPartyOnly": "The Lightdash web app's Memories pages, citation modals, and memory controls used these endpoints. The legacy agent-scoped route served older web clients. Manual extraction was an internal debugging endpoint.",
+                "covers": {
+                    "rest": [
+                        "GET /api/v1/aiAgents/admin/memories",
+                        "GET /api/v1/projects/{projectUuid}/aiAgents/{agentUuid}/memories/{slug}",
+                        "GET /api/v1/projects/{projectUuid}/aiAgentMemories",
+                        "GET /api/v1/projects/{projectUuid}/aiAgentMemories/{slug}",
+                        "POST /api/v1/projects/{projectUuid}/aiAgentMemories/{memoryUuid}/promote",
+                        "PATCH /api/v1/projects/{projectUuid}/aiAgentMemories/{memoryUuid}/status",
+                        "POST /api/v1/projects/{projectUuid}/aiAgentMemories/threads/{threadUuid}/distill"
+                    ],
+                    "mcp": []
+                }
+            }
+        },
+        "live-source-hydra-integration-removed": {
+            "reason": "Removes the hydra value from the live source integration enum. Hydra was a seeded test integration behind a test-only flag and was never offered to customers, so no saved live source uses it.",
+            "requiredStop": false,
+            "impact": {
+                "kind": "no-external-callers",
+                "firstPartyOnly": "Only Lightdash's own seed data and tests created hydra live sources; it was never listed as an integration customers could connect.",
+                "covers": {
+                    "rest": [
+                        "POST /api/v1/projects/{projectUuid}/code/liveSources/{slug}"
+                    ],
+                    "mcp": []
+                }
+            }
         }
     }
 }

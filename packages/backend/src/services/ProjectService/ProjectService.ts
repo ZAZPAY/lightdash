@@ -63,6 +63,7 @@ import {
     currentUtcWallClock,
     CustomDimension,
     CustomFormatType,
+    CustomSqlDimension,
     CustomSqlQueryForbiddenError,
     DashboardAvailableFilters,
     DashboardAvailableFiltersTile,
@@ -103,6 +104,7 @@ import {
     formatRows,
     getAccountUserTimezone,
     getAiExecutionCredentialUuid,
+    getAvailableCustomDimensionFilters,
     getAvailableParametersFromTables,
     getBigqueryKeyfileCredentials,
     getCatalogTableNativeTypes,
@@ -110,7 +112,7 @@ import {
     getCompiledModels,
     getCustomSqlFieldKey,
     getDashboardFilterableFieldKey,
-    getDashboardFilterRulesForTables,
+    getDashboardFiltersForExplore,
     getDashboardTileParameterOverrides,
     getDbtEnvironmentVariableKeyError,
     getDefaultStartOfWeek,
@@ -120,7 +122,6 @@ import {
     getDimensions,
     getEffectiveParameterDefinitions,
     getErrorMessage,
-    getExecutableFilterFieldIds,
     getFieldFormatOverrideProps,
     getHandWrittenAdditionalMetrics,
     getHiddenFilterableFieldIds,
@@ -318,6 +319,7 @@ import {
     type ChartUsageIn,
     type DashboardTileParameterInputs,
     type DataTimezonePreviewRequest,
+    type LiveSqlTable,
     type MergeCompiledLeg,
     type MergeItemEntry,
     type MergeTypedColumn,
@@ -510,9 +512,11 @@ import {
     normalizeAgentConnectionExecution,
 } from '../../utils/agentConnectionExecution';
 import { AWS_WEB_IDENTITY_MESSAGES } from '../../utils/awsWebIdentity/messages';
+import { assertBigqueryAdcEnabled } from '../../utils/bigqueryAdc';
 import { assertValidPersistedBigquerySsoKeyfile } from '../../utils/bigquerySsoCredentials';
 import { buildCacheHash, getCacheUserUuid } from '../../utils/cacheUtils';
 import { metricQueryWithLimit as applyMetricQueryLimit } from '../../utils/csvLimitUtils';
+import { getProjectDatabricksUserOauthClientId } from '../../utils/databricksUserOAuthClient';
 import { omitDbtEnvironment } from '../../utils/dbtProjectConfig';
 import { isExploreOfDisabledLiveIntegration } from '../../utils/disabledLiveIntegrations';
 import { redactExploreSql, redactFieldSql } from '../../utils/embedCompiledSql';
@@ -568,9 +572,13 @@ import {
 } from '../MultiConnectionCompiler/MultiConnectionCompiler';
 import { resolveOrganizationExportLimits } from '../OrganizationSettingsService/resolveExportLimits';
 import { type PermissionsService } from '../PermissionsService/PermissionsService';
-import { compileLiveMetricQuery } from '../QuerySourceService/live/explores/build';
 import { assertLiveQuery } from '../QuerySourceService/live/explores/definition';
+import {
+    getSingleLiveFetch,
+    planLiveQuery,
+} from '../QuerySourceService/live/pipeline/plan';
 import { getLiveIntegration } from '../QuerySourceService/live/registry';
+import { toLiveSqlTable } from '../QuerySourceService/live/sqlTables';
 import { resolveCliPreviewDeploy } from '../resolveCliPreviewDeploy';
 import { SpacePermissionService } from '../SpaceService/SpacePermissionService';
 import {
@@ -948,6 +956,20 @@ type PreparedMultiConnectionSave = MultiConnectionSave & { warnings: string[] };
 type WarehouseTableFields = {
     fields: WarehouseTableSchema;
     nativeTypes: Record<string, string>;
+};
+
+/**
+ * A live source explore names a vendor table no warehouse has, so SQL built
+ * from it runs against whatever table of that name the warehouse holds
+ */
+export const assertWarehouseExplore = (
+    explore: Pick<Explore, 'type' | 'label'>,
+): void => {
+    if (explore.type === ExploreType.API_SOURCE) {
+        throw new ParameterError(
+            `"${explore.label}" is a live source; its queries run on its integration, not as SQL.`,
+        );
+    }
 };
 
 export class ProjectService
@@ -2781,6 +2803,10 @@ export class ProjectService
             data.warehouseConnection,
         );
         ProjectService.assertSupportedBigqueryKeyfile(data.warehouseConnection);
+        assertBigqueryAdcEnabled(
+            data.warehouseConnection,
+            () => this.lightdashConfig.auth.google.enableGCloudADC,
+        );
         ProjectService.assertOrganizationWarehouseCredentialsRemoved(data);
     }
 
@@ -5108,8 +5134,7 @@ export class ProjectService
     ): Promise<{
         projectName: string;
         serverHostName: string;
-        oauthClientId?: string;
-        oauthClientSecret?: string;
+        userOauthClientId: string | null;
     }> {
         const project = await this.getProject(projectUuid, account);
         const credentials =
@@ -5127,9 +5152,50 @@ export class ProjectService
         return {
             projectName: project.name,
             serverHostName: credentials.serverHostName,
-            oauthClientId: credentials.oauthClientId,
-            oauthClientSecret: credentials.oauthClientSecret,
+            userOauthClientId:
+                getProjectDatabricksUserOauthClientId(credentials),
         };
+    }
+
+    /**
+     * Signing in with an OAuth client that is not saved on the project is how
+     * an admin tries a client out, so it needs the right to configure one.
+     */
+    async assertCanUseUnsavedDatabricksOauthClient(
+        account: Account,
+        projectUuid: string | undefined,
+    ): Promise<void> {
+        assertIsAccountWithOrg(account);
+        const ability = this.createAuditedAbility(account);
+        if (projectUuid === undefined) {
+            if (
+                ability.cannot(
+                    'create',
+                    subject('Project', {
+                        organizationUuid: account.organization.organizationUuid,
+                        type: ProjectType.DEFAULT,
+                    }),
+                )
+            ) {
+                throw new ForbiddenError();
+            }
+            return;
+        }
+        const project = await this.projectModel.getSummary(projectUuid);
+        if (
+            ability.cannot(
+                'update',
+                subject('Project', {
+                    organizationUuid: project.organizationUuid,
+                    projectUuid: project.projectUuid,
+                    upstreamProjectUuid: project.upstreamProjectUuid,
+                    type: project.type,
+                    createdByUserUuid: project.createdByUserUuid,
+                }),
+            )
+        ) {
+            throw new ForbiddenError();
+        }
     }
 
     private async copyPreviewDbtSources({
@@ -5253,6 +5319,10 @@ export class ProjectService
             data.warehouseConnection,
         );
         ProjectService.assertSupportedBigqueryKeyfile(data.warehouseConnection);
+        assertBigqueryAdcEnabled(
+            data.warehouseConnection,
+            () => this.lightdashConfig.auth.google.enableGCloudADC,
+        );
 
         ProjectService.assertOrganizationWarehouseCredentialsRemoved(data);
 
@@ -6466,6 +6536,10 @@ export class ProjectService
         credentials: CreateWarehouseCredentials | undefined,
         organizationUuid: string,
     ): Promise<void> {
+        assertBigqueryAdcEnabled(
+            credentials,
+            () => this.lightdashConfig.auth.google.enableGCloudADC,
+        );
         if (usesBigqueryWorkloadIdentity(credentials)) {
             ProjectService.assertSupportedBigqueryKeyfile(credentials);
             await this.projectModel.bigqueryWorkloadIdentity.assertAllowedFor(
@@ -6635,11 +6709,12 @@ export class ProjectService
                                 'Bigquery ADC authentication should not have any sensitive fields set',
                             );
                         }
-                        if (!this.lightdashConfig.auth.google.enableGCloudADC) {
-                            throw new ParameterError(
-                                'Bigquery ADC authentication is not enabled in the configuration',
-                            );
-                        }
+                        assertBigqueryAdcEnabled(
+                            project.warehouseConnection,
+                            () =>
+                                this.lightdashConfig.auth.google
+                                    .enableGCloudADC,
+                        );
                         break;
                     default:
                         assertUnreachable(
@@ -10195,12 +10270,13 @@ export class ProjectService
         assertLiveQuery(explore, metricQuery, {
             isPivoted: !!pivotConfiguration,
         });
-        const { query } = compileLiveMetricQuery({
-            explore,
-            metricQuery,
-            timezone,
-            now: new Date(),
-        });
+        // The vendor's request as the planner sends it: bins become the
+        // dimensions they bin, which the local step regroups
+        const {
+            compiled: { query },
+        } = getSingleLiveFetch(
+            planLiveQuery({ explore, metricQuery, timezone, now: new Date() }),
+        );
         if (this.cannotViewEmbedCompiledSql(account, projectUuid)) {
             return { query: '', parameterReferences: [] };
         }
@@ -10259,11 +10335,7 @@ export class ProjectService
             'explore' in args
                 ? args.explore
                 : await this.getExplore(account, projectUuid, args.exploreName);
-        if (sourceExplore.type === ExploreType.API_SOURCE) {
-            throw new ParameterError(
-                `"${sourceExplore.label}" is a live source; its queries run on its integration, not as SQL.`,
-            );
-        }
+        assertWarehouseExplore(sourceExplore);
         auditMetricQueryAttributeAccess({
             account,
             projectUuid,
@@ -11915,21 +11987,11 @@ export class ProjectService
             dashboardUuid ? { source: 'dashboard', dashboardUuid } : undefined,
         );
 
-        const availableFieldIds = getExecutableFilterFieldIds(explore);
-        const appliedDashboardFilters = {
-            dimensions: getDashboardFilterRulesForTables(
-                availableFieldIds,
-                dashboardFilters.dimensions,
-            ),
-            metrics: getDashboardFilterRulesForTables(
-                availableFieldIds,
-                dashboardFilters.metrics,
-            ),
-            tableCalculations: getDashboardFilterRulesForTables(
-                availableFieldIds,
-                dashboardFilters.tableCalculations,
-            ),
-        };
+        const appliedDashboardFilters = getDashboardFiltersForExplore(
+            explore,
+            dashboardFilters,
+            savedChart.metricQuery.customDimensions,
+        );
 
         const metricQueryWithDashboardOverrides: MetricQuery = {
             ...addDashboardFiltersToMetricQuery(
@@ -12508,6 +12570,7 @@ export class ProjectService
                             projectUuid,
                             exploreName,
                         ));
+                    assertWarehouseExplore(explore);
                     auditMetricQueryAttributeAccess({
                         account,
                         projectUuid,
@@ -12873,6 +12936,7 @@ export class ProjectService
                 const cteWithLimit = applyLimitToSqlQuery({
                     sqlQuery: sql,
                     limit: maxLimit,
+                    adapterType: warehouseClient.getAdapterType(),
                 });
 
                 const results = await warehouseClient.runQuery(
@@ -12900,8 +12964,6 @@ export class ProjectService
     }> {
         const { organizationUuid } =
             await this.projectModel.getSummary(projectUuid);
-
-        const query = applyLimitToSqlQuery({ sqlQuery: sql, limit });
 
         return this.warehouseClientFactory.withWarehouseClient(
             {
@@ -12942,6 +13004,12 @@ export class ProjectService
                         usingStreaming: true,
                         onboardingFlow: 'new',
                     },
+                });
+
+                const query = applyLimitToSqlQuery({
+                    sqlQuery: sql,
+                    limit,
+                    adapterType: warehouseClient.getAdapterType(),
                 });
 
                 this.logger.debug(`Stream query against warehouse`);
@@ -13585,6 +13653,8 @@ export class ProjectService
                 cached: false,
             };
         }
+        // Live fields search through the async field-values query instead
+        assertWarehouseExplore(explore);
 
         const [
             availableParameterDefinitions,
@@ -15521,6 +15591,48 @@ export class ProjectService
         );
     }
 
+    /**
+     * The live tables SQL may read as `live.<table>`, with their columns, as
+     * the user sees them: explores their user attributes deny are left out,
+     * and denied fields are not listed.
+     */
+    async getLiveSqlTables(
+        account: Account,
+        projectUuid: string,
+    ): Promise<LiveSqlTable[]> {
+        const { organizationUuid } =
+            await this.projectModel.getSummary(projectUuid);
+        if (
+            this.createAuditedAbility(account).cannot(
+                'manage',
+                subject('SqlRunner', { organizationUuid, projectUuid }),
+            )
+        ) {
+            throw new ForbiddenError();
+        }
+        const summaries =
+            (await this.projectModel.getAllExploreSummaries(projectUuid)) ?? [];
+        const exploreNames = summaries.flatMap(
+            ({ name, apiSourceIntegration }) =>
+                apiSourceIntegration ? [name] : [],
+        );
+        if (exploreNames.length === 0) return [];
+        const explores = await this.findExplores({
+            account,
+            projectUuid,
+            exploreNames,
+            organizationUuid,
+            omitDeniedExplores: true,
+        });
+        return Object.values(explores)
+            .flatMap((explore) => {
+                if (isExploreError(explore)) return [];
+                const table = toLiveSqlTable(explore);
+                return table ? [table] : [];
+            })
+            .sort((a, b) => a.name.localeCompare(b.name));
+    }
+
     async getWarehouseTables(
         user: SessionUser,
         projectUuid: string,
@@ -17067,6 +17179,7 @@ export class ProjectService
             filters: FilterableDimension[];
             metricFilters: Metric[];
             hiddenFieldIds: string[];
+            customDimensions: CustomSqlDimension[];
             merge: {
                 sources: StoredMergeSources;
                 exploresByName: Record<string, Explore>;
@@ -17078,6 +17191,7 @@ export class ProjectService
         };
 
         let allFilters: ChartFilters[] = [];
+        let shouldRedactSql = false;
 
         allFilters = await traceSpan(
             {
@@ -17098,12 +17212,20 @@ export class ProjectService
                           )
                         : [];
 
-                const projectUuid =
-                    savedCharts[0]?.projectUuid ??
-                    composerSources[0]?.projectUuid;
-                if (projectUuid === undefined) {
+                const projectUuids = new Set(
+                    [...savedCharts, ...composerSources].map(
+                        (source) => source.projectUuid,
+                    ),
+                );
+                if (projectUuids.size === 0) {
                     return [];
                 }
+                if (projectUuids.size > 1) {
+                    throw new ParameterError(
+                        'Dashboard filter tiles must belong to one project',
+                    );
+                }
+                const [projectUuid] = projectUuids;
 
                 const savedChartsByUuid = new Map(
                     savedCharts.map((chart) => [chart.uuid, chart]),
@@ -17121,13 +17243,12 @@ export class ProjectService
                     ),
                     this.findExplores({
                         account,
-                        projectUuid, // TODO: route should be updated to be project/dashboard specific. For now we pick it from first chart as they all should be from the same project
+                        projectUuid,
                         exploreNames: uniq(
                             [...savedCharts, ...composerSources].flatMap(
                                 (chart) => chart.exploreNames,
                             ),
                         ),
-                        organizationUuid: account.organization.organizationUuid,
                         // A tile the viewer can't access offers no filters; the others still do.
                         omitDeniedExplores: true,
                     }),
@@ -17168,7 +17289,7 @@ export class ProjectService
                     ),
                     ...composerSources.map(({ uuid }) => [uuid, true] as const),
                 ]);
-                const shouldRedactSql = this.cannotViewEmbedCompiledSql(
+                shouldRedactSql = this.cannotViewEmbedCompiledSql(
                     account,
                     projectUuid,
                 );
@@ -17186,6 +17307,7 @@ export class ProjectService
                                 filters: [],
                                 metricFilters: [],
                                 hiddenFieldIds: [],
+                                customDimensions: [],
                                 merge: null,
                             };
                         }
@@ -17236,6 +17358,9 @@ export class ProjectService
                         const mergeSources =
                             savedChartsByUuid.get(savedChart.uuid)
                                 ?.mergeSources ?? null;
+                        const customDimensions =
+                            savedChartsByUuid.get(savedChart.uuid)
+                                ?.customSqlDimensions ?? [];
 
                         return {
                             uuid: savedChart.uuid,
@@ -17248,6 +17373,7 @@ export class ProjectService
                                 getDashboardFilterableFieldKey,
                             ),
                             hiddenFieldIds,
+                            customDimensions,
                             merge:
                                 mergeSources === null
                                     ? null
@@ -17369,6 +17495,16 @@ export class ProjectService
             allFilterableMetrics,
             savedQueryMetricFilters,
             sourcesByTile,
+            ...getAvailableCustomDimensionFilters(
+                tiles.map((tile) => ({
+                    tileUuid: tile.tileUuid,
+                    customDimensions:
+                        allFilters.find(
+                            (result) => result.uuid === chartUuidOf(tile),
+                        )?.customDimensions ?? [],
+                })),
+                shouldRedactSql,
+            ),
             hiddenFilterableFieldIds: Array.from(
                 new Set(
                     allFilters.flatMap(({ hiddenFieldIds }) => hiddenFieldIds),
@@ -17466,7 +17602,19 @@ export class ProjectService
         ) {
             throw new ForbiddenError();
         }
-        return this.projectModel.getProjectAccess(projectUuid);
+        const members = await this.projectModel.getProjectAccess(projectUuid);
+        // Emails are only for users who manage project access (the same check
+        // as granting, updating and revoking it). Everyone else who can view
+        // the project still gets the list, without emails.
+        if (
+            auditedAbility.can(
+                'manage',
+                subject('Project', { organizationUuid, projectUuid }),
+            )
+        ) {
+            return members;
+        }
+        return members.map((member) => ({ ...member, email: '' }));
     }
 
     async createProjectAccess(
