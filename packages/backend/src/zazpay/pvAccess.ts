@@ -44,6 +44,7 @@ export const PV_FILTERED_EXPLORES: Record<
         'int_cartera__distribuidoras_quincena',
         'int_metas__metas',
         'int_metas__avance',
+        'int_metas__ritmo_colocacion',
     ],
     [PvArea.PROMOTORIA]: [
         'int_distribuidoras__distribuidoras_promotoria',
